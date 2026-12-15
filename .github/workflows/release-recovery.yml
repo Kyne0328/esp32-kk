@@ -1,0 +1,121 @@
+name: Publish Existing Release
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/RELEASE_RECOVERY"
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download successful release artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_run="$(tr -d '[:space:]' < .github/RELEASE_RECOVERY)"
+          mkdir -p downloaded release
+          gh run download "$source_run" --repo "${GITHUB_REPOSITORY}" --dir downloaded
+
+          find downloaded -type f -name '*.zip' -exec cp {} release/ \;
+          exe="$(find downloaded -type f -name 'KBM-XInput-Control.exe' | head -n 1)"
+          [[ -n "$exe" ]] || {
+            echo "Windows executable not found in source run $source_run" >&2
+            exit 1
+          }
+          cp "$exe" release/KBM-XInput-Control.exe
+
+          ls -lah release
+
+      - name: Verify required assets and generate checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in \
+            esp32-kbm-xinput-bridge-s3input-flash.zip \
+            esp32-kbm-xinput-bridge-s3pad-flash.zip \
+            KBM-XInput-Control-Windows.zip \
+            KBM-XInput-Control.exe
+          do
+            test -s "release/$file" || {
+              echo "Missing release asset: $file" >&2
+              exit 1
+            }
+          done
+
+          cd release
+          sha256sum \
+            esp32-kbm-xinput-bridge-s3input-flash.zip \
+            esp32-kbm-xinput-bridge-s3pad-flash.zip \
+            KBM-XInput-Control-Windows.zip \
+            KBM-XInput-Control.exe > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish v0.2.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$(tr -d '[:space:]' < .github/RELEASE_VERSION)"
+
+          cat > RELEASE-NOTES.md <<'EOF'
+          ## ESP32 KBM XInput Bridge v0.2.0
+
+          First packaged release of the two-ESP32-S3 USB bridge with live BLE configuration.
+
+          ### Download these three files
+
+          - **esp32-kbm-xinput-bridge-s3input-flash.zip** — flash on the S3 connected to the keyboard/mouse USB hub.
+          - **esp32-kbm-xinput-bridge-s3pad-flash.zip** — flash on the S3 connected to the Windows PC as the Xbox 360 controller.
+          - **KBM-XInput-Control.exe** — Windows BLE configuration app. The ZIP version includes its README.
+
+          ### Wiring
+
+          `s3input GPIO4 (TX) -> s3pad GPIO5 (RX)`
+
+          `s3input GND -> s3pad GND`
+
+          Flash **both boards from this same release** because their inter-chip UART protocol must match.
+
+          ### BLE configuration
+
+          The s3pad remains connected to Windows as the wired Xbox 360 controller while
+          **KBM XInput Control** changes WASD shaping, mouse sensitivity/EMA/curve, ADS,
+          mappings, wheel actions and profiles over Bluetooth LE.
+
+          No CP2102 is required for normal configuration.
+
+          Changes apply live. Press **Save to device** in the app to persist the profiles to NVS.
+
+          ### Windows note
+
+          The app is not code-signed yet, so Windows SmartScreen may warn about an
+          unrecognized application on first launch.
+          EOF
+
+          if gh release view "$tag" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "Release $tag already exists; refusing to overwrite." >&2
+            exit 1
+          fi
+
+          gh release create "$tag" \
+            release/esp32-kbm-xinput-bridge-s3input-flash.zip \
+            release/esp32-kbm-xinput-bridge-s3pad-flash.zip \
+            release/KBM-XInput-Control-Windows.zip \
+            release/KBM-XInput-Control.exe \
+            release/SHA256SUMS.txt \
+            --repo "${GITHUB_REPOSITORY}" \
+            --target "06eae4b783c69eed3b7bbc878c13779e69118812" \
+            --title "ESP32 KBM XInput Bridge $tag" \
+            --notes-file RELEASE-NOTES.md
