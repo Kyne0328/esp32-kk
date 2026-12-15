@@ -43,7 +43,8 @@ static const char *TAG = "link";
 #define LINK_PRESENT_KEYBOARD 0x02
 
 #define LINK_PAYLOAD_MAX 8
-#define LINK_FRAME_MAX   (2 + 1 + 1 + LINK_PAYLOAD_MAX + 1)
+/* sync(2), type, sequence, length, payload, CRC */
+#define LINK_FRAME_MAX   (2 + 1 + 1 + 1 + LINK_PAYLOAD_MAX + 1)
 
 #define LINK_KEEPALIVE_MS 250
 
@@ -126,6 +127,11 @@ static QueueHandle_t s_tx_queue;
 static uint32_t s_sent_frames;
 static uint32_t s_dropped;
 static volatile uint8_t s_presence;
+static uint8_t s_tx_seq;
+static uint8_t s_latest_mouse_buttons;
+static uint8_t s_latest_keyboard_mods;
+static uint8_t s_latest_keyboard_keys[6];
+static bool s_have_keyboard_state;
 
 void chip_link_set_presence(bool mouse, bool keyboard)
 {
@@ -173,6 +179,9 @@ static int16_t clamp16(int32_t v)
 
 void chip_link_send_keyboard(uint8_t modifiers, const uint8_t keys[6])
 {
+    s_latest_keyboard_mods = modifiers;
+    memcpy(s_latest_keyboard_keys, keys, sizeof(s_latest_keyboard_keys));
+    s_have_keyboard_state = true;
     if (!s_tx_queue) {
         return;
     }
@@ -186,6 +195,7 @@ void chip_link_send_keyboard(uint8_t modifiers, const uint8_t keys[6])
 
 void chip_link_send_mouse(uint8_t buttons, int32_t dx, int32_t dy, int32_t wheel)
 {
+    s_latest_mouse_buttons = buttons;
     if (!s_tx_queue) {
         return;
     }
@@ -204,16 +214,24 @@ void chip_link_send_mouse(uint8_t buttons, int32_t dx, int32_t dy, int32_t wheel
 static void frame_send(uint8_t type, const uint8_t *payload, uint8_t len)
 {
     uint8_t buf[LINK_FRAME_MAX];
+    const uint8_t seq = s_tx_seq++;
     buf[0] = LINK_SYNC0;
     buf[1] = LINK_SYNC1;
     buf[2] = type;
-    buf[3] = len;
+    buf[3] = seq;
+    buf[4] = len;
     if (len) {
-        memcpy(&buf[4], payload, len);
+        memcpy(&buf[5], payload, len);
     }
-    buf[4 + len] = crc8(&buf[2], (size_t)len + 2);
-    uart_write_bytes(CONFIG_APP_LINK_UART_PORT, (const char *)buf, (size_t)len + 5);
-    s_sent_frames++;
+    buf[5 + len] = crc8(&buf[2], (size_t)len + 3);
+    const int expected = (int)len + 6;
+    const int written = uart_write_bytes(CONFIG_APP_LINK_UART_PORT, (const char *)buf, expected);
+    if (written == expected) {
+        s_sent_frames++;
+    } else {
+        s_dropped++;
+        ESP_LOGW(TAG, "short UART write: %d/%d", written, expected);
+    }
 }
 
 static void sender_task(void *arg)
@@ -264,6 +282,21 @@ static void sender_task(void *arg)
             present = (uint8_t)(ble_hid_host_device_count() > 0 ? LINK_PRESENT_MOUSE : 0);
 #endif
             frame_send(LINK_TYPE_KEEPALIVE, &present, 1);
+
+            /* Absolute held state is refreshed periodically. Relative mouse movement is NOT
+             * replayed, but a dropped final key/button release now self-heals within one
+             * keepalive interval instead of remaining stuck indefinitely. */
+            if ((present & LINK_PRESENT_KEYBOARD) && s_have_keyboard_state) {
+                uint8_t kp[7];
+                kp[0] = s_latest_keyboard_mods;
+                memcpy(&kp[1], s_latest_keyboard_keys, sizeof(s_latest_keyboard_keys));
+                frame_send(LINK_TYPE_KEYBOARD, kp, sizeof(kp));
+            }
+            if (present & LINK_PRESENT_MOUSE) {
+                uint8_t mp[6] = {0};
+                mp[0] = s_latest_mouse_buttons;
+                frame_send(LINK_TYPE_MOUSE, mp, sizeof(mp));
+            }
 #if CONFIG_APP_USB_PASSTHROUGH
             /* Absolute state, resent with every keepalive - see chip_link_set_mode(). */
             {
@@ -294,6 +327,9 @@ static volatile int64_t s_last_frame_us;
 static uint32_t s_rx_frames;
 #if !CONFIG_APP_LINK_PROBE_RX
 static uint32_t s_crc_errors; /* only the real receive path counts these */
+static uint32_t s_seq_gap_events;
+static bool s_have_rx_seq;
+static uint8_t s_expected_rx_seq;
 #endif
 static uint8_t s_peer_present;
 
@@ -336,16 +372,29 @@ bool chip_link_peer_alive(void)
     return (esp_timer_get_time() - last) < (int64_t)CONFIG_APP_LINK_PEER_TIMEOUT_MS * 1000;
 }
 
-static void handle_frame(uint8_t type, const uint8_t *p, uint8_t len)
+static void mark_valid_frame(uint8_t seq)
 {
+#if !CONFIG_APP_LINK_PROBE_RX
+    if (s_have_rx_seq && seq != s_expected_rx_seq) {
+        s_seq_gap_events++;
+    }
+    s_have_rx_seq = true;
+    s_expected_rx_seq = (uint8_t)(seq + 1);
+#else
+    (void)seq;
+#endif
     s_last_frame_us = esp_timer_get_time();
     s_rx_frames++;
+}
 
+static void handle_frame(uint8_t seq, uint8_t type, const uint8_t *p, uint8_t len)
+{
     switch (type) {
     case LINK_TYPE_MOUSE:
         if (len != 6) {
             return;
         }
+        mark_valid_frame(seq);
         {
             int16_t dx = (int16_t)((uint16_t)p[1] | ((uint16_t)p[2] << 8));
             int16_t dy = (int16_t)((uint16_t)p[3] | ((uint16_t)p[4] << 8));
@@ -358,6 +407,7 @@ static void handle_frame(uint8_t type, const uint8_t *p, uint8_t len)
         if (len != 7) {
             return;
         }
+        mark_valid_frame(seq);
         LINK_SET_KEYBOARD(p[0], &p[1]);
         break;
 
@@ -365,6 +415,7 @@ static void handle_frame(uint8_t type, const uint8_t *p, uint8_t len)
         if (len != 1) {
             return;
         }
+        mark_valid_frame(seq);
         LINK_SET_MODE(p[0] != 0);
         break;
 
@@ -372,6 +423,7 @@ static void handle_frame(uint8_t type, const uint8_t *p, uint8_t len)
         if (len != 1) {
             return;
         }
+        mark_valid_frame(seq);
         if (p[0] != s_peer_present) {
             const uint8_t was = s_peer_present;
             s_peer_present = p[0];
