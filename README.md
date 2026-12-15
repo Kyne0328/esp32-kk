@@ -1,4 +1,4 @@
-# esp32-hid-gamepad-bridge
+# esp32-kbm-xinput-bridge
 
 **Your keyboard and mouse become an Xbox controller that Windows exposes through XInput.**
 Two transports, both verified on hardware: over **Bluetooth LE** on a single ESP32, with no wiring
@@ -9,7 +9,7 @@ at 1 ms with no pairing anywhere.
 |---|---|---|
 | architecture | 2× BLE central + 1× BLE peripheral, one chip | USB host → UART → USB device, two chips |
 | chips | **one** ESP32 | **two** ESP32-S3 |
-| input devices | BLE keyboard and mouse | any USB keyboard and mouse, or their 2.4 GHz dongles |
+| input devices | BLE keyboard and mouse | USB HID keyboard/mouse interfaces, including standard boot devices and descriptor-parsed report-mode devices |
 | what the PC sees | wireless **Xbox Series X** pad | wired **Xbox 360** pad |
 | pairing | keyboard, mouse and pad each pair once | **none at all** |
 | works before Windows boots | no | **yes**, including firmware setup screens |
@@ -36,6 +36,31 @@ is negotiated over the air and the controller refuses to go below 15 ms as centr
 Keystrokes and mouse motion are mapped onto sticks, triggers, a D-pad and buttons, so from the
 PC's point of view there is a single game controller. The mapping, the mouse curve and every input
 quirk are shared by both transports; only the two ends are swapped at compile time.
+
+### New input engine in this repository
+
+This repository starts from the verified bridge above and adds a tunable input engine without
+changing the USB/BLE transport architecture:
+
+- **WASD analog shaping:** the default FPS profile uses a time-based smoothstep transition with
+  **20 ms attack** and **10 ms release**, circular diagonal normalization, clean zero at release,
+  continuous mid-transition retargeting, and an optional Left-Alt walk magnitude.
+- **Mouse shaping:** configurable EMA duration, radial soft-center response curve, circular
+  clamping, and smoothly blended right-mouse-button ADS sensitivity.
+- **Mappings:** Mouse 1-5 and the existing keyboard controls can be assigned to gamepad buttons
+  through menuconfig; wheel up/down can generate safe, timed button pulses.
+- **Profiles:** Raw, FPS, and Precision profiles are available; Ctrl+Alt+P cycles them and the
+  selected slot is persisted in NVS.
+- **USB HID compatibility:** boot-protocol devices keep the simple proven decoder; report-mode
+  keyboard/mouse interfaces can also be decoded from their HID report descriptor. Complex
+  vendor-specific features remain device-dependent.
+- **Reliability:** diagnostics no longer consume input deltas, USB send failures are retried,
+  multiple HID interfaces are aggregated, and the inter-chip UART link periodically refreshes
+  absolute held state and tracks sequence gaps.
+- **Verification:** host-side input-math/HID-parser tests and a six-variant GitHub Actions build
+  matrix protect the C3/S3/C6/H2 BLE builds plus S3 USB input and pad roles.
+
+See [docs/INPUT-PROFILES.md](docs/INPUT-PROFILES.md) for tuning and calibration.
 
 *Polish version of this document: [`README.pl.md`](README.pl.md). Engineering notes, findings
 and traps, with the evidence behind every decision: [`AGENTS.md`](AGENTS.md).*
