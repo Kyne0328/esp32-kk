@@ -319,7 +319,7 @@
       state.info = info;
       state.selectedProfile = info.active_profile;
       state.unsaved = info.dirty;
-      $("device-dialog").close();
+      if ($("device-dialog").open) $("device-dialog").close();
       updateConnectionUi();
       updateInfoUi();
       await loadProfile(info.active_profile);
