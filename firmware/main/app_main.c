@@ -258,7 +258,7 @@ void app_main(void)
          */
         {
             hid_input_state_t st;
-            input_state_take(&st);
+            input_state_snapshot(&st);
 #if CONFIG_APP_USB_HID_HOST
             ESP_LOGI(TAG, "alive %" PRIu32 " s | heap %" PRIu32 " B (min %" PRIu32
                           " B) | usb ifaces %d (kbd=%d mouse=%d)",
@@ -282,7 +282,7 @@ void app_main(void)
 
 #if CONFIG_APP_ENABLE_HID_HOST
         hid_input_state_t st;
-        ble_hid_host_take_state(&st);
+        ble_hid_host_snapshot_state(&st);
         ESP_LOGI(TAG, "alive %" PRIu32 " s | heap %" PRIu32 " B (min %" PRIu32 " B) | inputs %d (kbd=%d mouse=%d) | pad %s",
                  tick, (uint32_t)esp_get_free_heap_size(), (uint32_t)esp_get_minimum_free_heap_size(),
                  ble_hid_host_device_count(), st.keyboard_connected, st.mouse_connected, pad);
