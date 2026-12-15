@@ -1,1 +1,3 @@
-fn main() {\n    tauri_build::build();\n}\n
+fn main() {
+    tauri_build::build();
+}
