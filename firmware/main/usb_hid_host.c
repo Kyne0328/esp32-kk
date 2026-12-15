@@ -139,43 +139,51 @@ static uint8_t aggregate_mouse_buttons(void)
 }
 
 #if CONFIG_APP_USB_PASSTHROUGH && CONFIG_APP_LINK_SENDER
-static bool hotkey_fired_state(uint8_t mods, const uint8_t keys[HID_KEYS_MAX])
+static bool aggregate_passthrough_hotkey_down(void)
 {
-    const bool ctrl = (mods & 0x11) != 0;
-    const bool alt = (mods & 0x44) != 0;
+    uint8_t modifiers = 0;
     bool key_down = false;
-    for (int i = 0; i < HID_KEYS_MAX; i++) {
-        key_down |= keys[i] == CONFIG_APP_PASSTHROUGH_KEYCODE;
+
+    for (int i = 0; i < USB_HID_MAX_IFACES; i++) {
+        const iface_t *it = &s_ifaces[i];
+        if (!it->in_use || !it->has_keyboard) {
+            continue;
+        }
+        modifiers |= it->modifiers;
+        for (int k = 0; k < HID_KEYS_MAX; k++) {
+            key_down |= it->keys[k] == CONFIG_APP_PASSTHROUGH_KEYCODE;
+        }
     }
 
-    const bool combo = ctrl && alt && key_down;
-    static bool was_down;
-    const bool fired = combo && !was_down;
-    was_down = combo;
-    return fired;
+    return (modifiers & 0x11) && (modifiers & 0x44) && key_down;
 }
 
-static bool service_hotkey(iface_t *iface, uint8_t mods, uint8_t keys[HID_KEYS_MAX])
+static bool service_hotkey(void)
 {
-    if (!hotkey_fired_state(mods, keys)) return false;
+    static bool was_down;
+    const bool combo = aggregate_passthrough_hotkey_down();
 
-    const bool pt = !chip_link_mode_is_passthrough();
-    chip_link_set_mode(pt);
-    ESP_LOGI(TAG, "hotkey: pad chip -> %s",
-             pt ? "PASSTHROUGH (keyboard + mouse)" : "GAMEPAD");
+    if (combo && !was_down) {
+        const bool pt = !chip_link_mode_is_passthrough();
+        chip_link_set_mode(pt);
+        ESP_LOGI(TAG, "hotkey: pad chip -> %s",
+                 pt ? "PASSTHROUGH (keyboard + mouse)" : "GAMEPAD");
+    }
+    was_down = combo;
 
-    /* Consume the combination from the logical keyboard state. */
-    iface->modifiers = 0;
-    memset(iface->keys, 0, sizeof(iface->keys));
-    publish_keyboard_aggregate();
-    return true;
+    if (combo) {
+        /* Consume the combination for its entire held lifetime. This also prevents key-repeat
+         * reports or a second keyboard interface from leaking/retriggering the hotkey. */
+        uint8_t neutral[HID_KEYS_MAX] = {0};
+        input_state_set_keyboard(0, neutral);
+        chip_link_send_keyboard(0, neutral);
+        return true;
+    }
+    return false;
 }
 #else
-static bool service_hotkey(iface_t *iface, uint8_t mods, uint8_t keys[HID_KEYS_MAX])
+static bool service_hotkey(void)
 {
-    (void)iface;
-    (void)mods;
-    (void)keys;
     return false;
 }
 #endif
@@ -184,10 +192,11 @@ static void publish_keyboard_report(iface_t *iface, uint8_t modifiers,
                                     uint8_t keys[HID_KEYS_MAX])
 {
     if (!iface) return;
-    if (service_hotkey(iface, modifiers, keys)) return;
     iface->modifiers = modifiers;
     memcpy(iface->keys, keys, HID_KEYS_MAX);
-    publish_keyboard_aggregate();
+    if (!service_hotkey()) {
+        publish_keyboard_aggregate();
+    }
 }
 
 static void handle_boot_keyboard(iface_t *iface, const uint8_t *data, size_t len)
