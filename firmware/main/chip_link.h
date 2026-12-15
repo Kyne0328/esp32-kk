@@ -1,0 +1,77 @@
+/*
+ * Inter-chip link for the split bridge on an ESP Thread Border Router board.
+ *
+ * That board carries an ESP32-S3 and an ESP32-H2 wired together with UART and SPI. We use
+ * it to split the three BLE links across two radios:
+ *
+ *   H2  (sender)   : BLE central for the mouse          -> UART -> S3
+ *   S3  (receiver) : BLE central for the keyboard + BLE peripheral pad for the PC
+ *
+ * Why UART and not SPI. A mouse frame is 10 bytes; at 921600 baud that is ~108 us on the
+ * wire, against a 15 ms BLE connection interval - four orders of magnitude apart, so the
+ * transport is not the latency term. SPI would add a master that has to poll, or a
+ * handshake line, to carry the same 10 bytes; the events here are asynchronous and tiny,
+ * which is exactly what a UART is for. The gain of this split is radio time, not baud.
+ *
+ * The link is deliberately one-directional. The receiver never needs to talk back: it owns
+ * the pad and makes every decision. Nothing to arbitrate, nothing to time out on the
+ * sender.
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "esp_err.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Initialises the UART and starts the task for the configured mode. Call once. */
+esp_err_t chip_link_start(void);
+
+/*
+ * Sender only: queue one decoded mouse report for the host chip. Safe to call from the
+ * NimBLE host task - it only posts to a queue and never blocks, because blocking that
+ * task would stall the very BLE link the report came from.
+ *
+ * Deltas are per report, not accumulated: the receiver does the accumulating, exactly as
+ * a local mouse would have it done in ble_hid_host.
+ */
+void chip_link_send_mouse(uint8_t buttons, int32_t dx, int32_t dy, int32_t wheel);
+
+/*
+ * Sender only: absolute keyboard state, boot-protocol layout (modifier bitmap + up to six
+ * keycodes). Absolute rather than incremental, so a lost frame self-heals on the next one.
+ *
+ * Only the USB build uses this: on the BLE split bridge the keyboard is local to the host
+ * chip and never crosses the wire.
+ */
+void chip_link_send_keyboard(uint8_t modifiers, const uint8_t keys[6]);
+
+/*
+ * Sender only: tell the host chip which classes we currently serve. Carried by the keepalive,
+ * so the host learns about a device going away even if it was idle at the time.
+ */
+void chip_link_set_presence(bool mouse, bool keyboard);
+
+/*
+ * Sender only: ask the pad chip to switch USB identity - gamepad or keyboard+mouse passthrough.
+ *
+ * Sent immediately and then repeated with every keepalive. The mode is ABSOLUTE state rather
+ * than a toggle command on the wire, which is what makes it robust: a frame lost to noise, or a
+ * reset of either chip, corrects itself within one keepalive period instead of leaving the two
+ * sides disagreeing about which device is on the bus.
+ */
+void chip_link_set_mode(bool passthrough);
+
+/* Sender only: the mode last set, so the caller can toggle without keeping its own copy. */
+bool chip_link_mode_is_passthrough(void);
+
+/* Receiver only: whether a frame arrived recently enough (APP_LINK_PEER_TIMEOUT_MS). */
+bool chip_link_peer_alive(void);
+
+#ifdef __cplusplus
+}
+#endif

@@ -1,0 +1,92 @@
+# VARIANT: USB pad chip of the S3+S3 USB bridge.
+#
+# This chip is a USB DEVICE: it presents an Xbox 360 wired controller to the PC and gets its
+# input state from the other S3 over UART. No BLE at all here.
+#
+# Use with:  scripts\build-native-win.bat esp32s3 s3pad
+#            scripts\flash-win.bat COM<n> esp32s3 s3pad
+
+# --- roles -------------------------------------------------------------------------------
+CONFIG_APP_ENABLE_HID_HOST=n
+CONFIG_APP_ENABLE_GAMEPAD=n
+CONFIG_APP_USB_PAD=y
+CONFIG_APP_USB_HID_HOST=n
+CONFIG_APP_LINK_RECEIVER=y
+
+# The link is the only input source here, so losing it must clear the pad quickly rather
+# than leaving a stick deflected. 500 ms is two keepalive periods plus margin.
+CONFIG_APP_LINK_PEER_TIMEOUT_MS=500
+
+# --- inter-chip link ---------------------------------------------------------------------
+# Explicit for the same reason as on the input chip: the Kconfig default RX=17 describes the
+# ESP Thread BR board's internal wiring, and on an S3 SuperMini GPIO17 sits on the bottom pads
+# rather than the 18-pin side header. GPIO5 is a plain GPIO on that header.
+#
+# TX stays -1 - the link is one-directional and this side has nothing to ask the other chip.
+# uart_set_pin() takes -1 as UART_PIN_NO_CHANGE, so the pin is simply left alone; a wire may
+# be run for a future back-channel without anything driving it.
+CONFIG_APP_LINK_TX_GPIO=-1
+CONFIG_APP_LINK_RX_GPIO=5
+
+# --- console -----------------------------------------------------------------------------
+# MUST be UART, and this is not a preference. On the ESP32-S3 the USB Serial/JTAG peripheral
+# and USB-OTG are wired to the SAME pins (GPIO19/20) and only one can drive them; TinyUSB
+# takes the pins, so a USB Serial/JTAG console would go silent - and worse, would look like a
+# crashed firmware.
+#
+# The DEFAULT UART0 pins are right here: on an ESP32-S3 SuperMini GPIO43 and GPIO44 are the top
+# two positions of the left header column, labelled TX and RX. Keeping the defaults buys two
+# things that custom pins would cost us: the first-stage ROM bootloader prints on these pins no
+# matter what is configured, which is a wiring test independent of our firmware, and the ROM
+# download protocol lives there too, so UART flashing stays available as a fallback.
+#
+# No clash with the inter-chip link: that runs on UART1 (APP_LINK_UART_PORT) over GPIO4/GPIO5.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+# --- TinyUSB -----------------------------------------------------------------------------
+# The XInput identity registers its own class driver through TinyUSB's usbd_app_driver_get_cb()
+# hook and supplies the whole configuration descriptor itself, so no built-in class is needed
+# for it. HID_COUNT is 1 for the PASSTHROUGH identity: that one is an ordinary HID keyboard plus
+# mouse (two report IDs on one interface) and uses TinyUSB's own HID class driver. In pad mode
+# the configuration descriptor declares no HID interface, so that driver simply never matches.
+CONFIG_TINYUSB_CDC_ENABLED=n
+CONFIG_TINYUSB_MSC_ENABLED=n
+CONFIG_TINYUSB_HID_COUNT=1
+CONFIG_TINYUSB_MIDI_COUNT=0
+CONFIG_TINYUSB_VENDOR_COUNT=0
+
+# Report rate and endpoint interval, both MEASURED rather than guessed - see AGENTS.md 4.40.
+#
+# The endpoint at 1 ms deviates from the real Xbox 360 pad's 4 ms, which is the one field where
+# this descriptor is no longer byte-for-byte. It is safe: xusb22.inf matches on VID/PID alone and
+# never reads the descriptor, verified on hardware (driver bound, slot 0, 997 Hz through it).
+#
+# What each part buys, measured from the PC with scripts/xinput_rumble.py --rate:
+#   transport ceiling, with a forced change every tick   997 Hz
+#   with real mouse input                                466 Hz
+#   the same input at 4 ms / 250 Hz                       243 Hz
+# and worst-case added latency drops from ~8 ms (4 ms task + 4 ms poll) to ~2 ms.
+CONFIG_APP_REPORT_RATE_HZ=1000
+CONFIG_APP_XINPUT_EP_INTERVAL_MS=1
+
+# --- mouse feel --------------------------------------------------------------------------
+# Overridden for this variant, not for the project: the Kconfig default of 24 was tuned by hand
+# on the BLE build at 100 Hz (AGENTS.md 4.22), and it means full deflection at div * 400 = 9600
+# mouse counts per second. That is one brisk flick of the wrist on a high-DPI mouse, and the
+# owner reported the stick pegging at maximum too easily once the resolution loss in the mapper
+# was fixed - before that, truncation had been quietly damping the output.
+#
+# 64 puts full deflection at 25 600 counts/s, which is close to how this setup behaved while the
+# per-tick scaling was accidentally in force. It is a taste parameter: raise it for a calmer
+# stick, lower it for a twitchier one. Changing it needs only a rebuild - the descriptor does not
+# change, so no re-pairing and no driver reinstall.
+CONFIG_APP_MOUSE_SCALE_DIV=64
+
+# --- task timing -------------------------------------------------------------------------
+# FreeRTOS tick raised from the default 100 Hz, and this is load-bearing rather than tidiness.
+# pdMS_TO_TICKS() rounds DOWN to whole ticks, so at 100 Hz a 1 ms period resolves to ZERO ticks;
+# the mapper falls back to one tick and the pad updates at 100 Hz while its USB endpoint is
+# polled every millisecond. Measured from the PC side, not assumed: 250 Hz requested on a 100 Hz
+# tick produced 97 Hz. At 1000 Hz the period is expressible exactly.
+CONFIG_FREERTOS_HZ=1000

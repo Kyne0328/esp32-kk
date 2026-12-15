@@ -1,0 +1,27 @@
+firmware/build*/
+firmware/sdkconfig
+firmware/sdkconfig.esp32*
+firmware/sdkconfig.old
+firmware/managed_components/
+firmware/dependencies.lock
+
+# lokalne nadpisania (gitignored, jesli kiedys beda potrzebne)
+firmware/sdkconfig.local
+firmware/sdkconfig.local.*
+!firmware/sdkconfig.local.example
+
+# pliki pomocnicze diagnostyki (nm, mapy)
+nm.txt
+
+# Klon repo referencyjnego (Mystfit/ESP32-BLE-CompositeHID) do generowania deskryptora Xbox.
+# Wygenerowany naglowek jest w repo, wiec do budowania ten katalog nie jest potrzebny.
+.ref/
+
+# Build po stronie Windows (scripts\build-native-win.bat) - osobny, zeby nie mieszac z WSL.
+firmware/build.win.*
+firmware/sdkconfig.win.*
+
+# Ustawienia lokalne (sciezki, port COM, wlasny sprzet) - wzor w AGENTS.local.example.md
+AGENTS.local.md
+sdkconfig.h2.idf543
+sdkconfig.*.idf*

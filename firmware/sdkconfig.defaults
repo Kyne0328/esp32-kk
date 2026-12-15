@@ -1,0 +1,142 @@
+# Shared project settings. Every entry has a reason - see AGENTS.md.
+
+# --- Flash / partitions ---
+# 4 MB flash on the C3 SuperMini. No OTA, so one large application partition.
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+
+# --- Bluetooth: BLE only, NimBLE stack ---
+# NimBLE rather than Bluedroid: the C3 has no Bluetooth Classic, and NimBLE uses
+# noticeably less internal SRAM (the C3 has no PSRAM, so there is nowhere to escape
+# to - AGENTS.md 4.5).
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+
+# When a device forgets its bond (e.g. after pairing with another host) it tries to
+# pair again even though we still hold the old key. NimBLE then raises
+# BLE_GAP_EVENT_REPEAT_PAIRING - but it asks the CONNECTION CALLBACK for a decision
+# (ble_gap_repeat_pairing_event() calls ble_gap_call_conn_event_cb), and for central
+# links that callback belongs to esp_hidh, which does not handle the event. A global
+# listener does not help either, because its return value is ignored. This option
+# therefore tells the stack to delete the stale bond and retry pairing by itself.
+CONFIG_BT_NIMBLE_HANDLE_REPEAT_PAIRING_DELETION=y
+
+# Three simultaneous links: 2x central (keyboard, mouse) + 1x peripheral (PC).
+#
+# BUT the value is SET HIGHER THAN 3 ON PURPOSE, and that matters. In ble_gap.c:323
+# NimBLE declares four arrays dimensioned by the number of connections:
+#
+#   uint16_t g_max_tx_time[MYNEWT_VAL(BLE_MAX_CONNECTIONS) + 1];
+#
+# and indexes them... by connection handle:
+#
+#   g_max_tx_time[conn_handle] = event.data_len_chg.max_tx_time;   /* ble_gap.c:2963 */
+#
+# conn_handle is assigned by the controller and is NOT a small index bounded by the
+# number of connections. Here the handles are 1, 3 and 4, and with a limit of 3 the
+# array has 4 elements (indices 0-3), so the write for handle 4 lands exactly one
+# element past the end:
+#
+#   g_max_tx_time      @ 0x3fc97a24, 4 * 2 B = 8 B  ->  0x3fc97a24..0x3fc97a2b
+#   g_max_tx_time[4]     0x3fc97a24 + 8 = 0x3fc97a2c
+#   ble_gap_update_entries @ 0x3fc97a2c        <- head of the GAP list, overwritten
+#
+# The value written is the negotiated maximum TX time, i.e. 0x848 = 2120 us (the
+# spec maximum) - and that is exactly the garbage pointer we saw in the crash in
+# AGENTS.md 4.21 (MTVAL 0x858 = 0x848 + the offset of the exp_os_ticks field).
+#
+# That is why it only crashed when the MOUSE got handle 4: the mouse negotiates LE
+# Data Length Extension while the keyboard does not support it (hci_err=0x21A), so
+# for the keyboard the data_len_chg event never arrives and the write never happens.
+#
+# 9 is the maximum for the C3 (range 1 9), so the arrays hold 10 elements and cover
+# every handle a controller with BT_CTRL_BLE_MAX_ACT=6 can hand out.
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=9
+# As many bonds as connections, plus headroom. On hardware the log showed "bonds in
+# NVS: 3" with three devices, i.e. a limit of 3 was filled exactly - and then every
+# new pairing (e.g. a keyboard returning with a new identity address) evicts some
+# existing bond, potentially the PC's. The pad then needs re-pairing for no visible
+# reason.
+CONFIG_BT_NIMBLE_MAX_BONDS=5
+# NOTE: BT_CTRL_BLE_MAX_ACT lives in sdkconfig.defaults.esp32c3, because it is a
+# C3-only controller option - the C6 controller uses the BT_LE_* namespace instead.
+
+# GATT client procedure pool. The default of 4 is sized for a single link, whereas
+# here esp_hidh runs full service discovery on one device while another streams
+# reports and the pad notifies the PC. In one crash (Instruction access fault,
+# MEPC=0x3fc98678) the faulting address lay EXACTLY inside ble_gattc_proc_mem, the
+# memory of this pool - hence the increase.
+CONFIG_BT_NIMBLE_GATT_MAX_PROCS=12
+
+# Both roles at once - that is the entire point of the project. Both default to y,
+# but they are spelled out because disabling either one silently kills half the
+# application.
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=y
+CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=y
+CONFIG_BT_NIMBLE_ROLE_BROADCASTER=y
+
+# Pairing keys survive a reboot. The default is "n" - without this the keyboard, the
+# mouse and the PC would all have to be paired again after every reset.
+CONFIG_BT_NIMBLE_NVS_PERSIST=y
+
+# Without this the keyboard will not hand over its reports: reading characteristics
+# ends with the ATT error "insufficient security" (status=14) and NimBLE would not
+# pair on its own.
+# NOTE: this option only exists from IDF 5.4.3 onwards (AGENTS.md 4.1).
+CONFIG_BT_NIMBLE_GATTC_AUTO_PAIR=y
+
+# Just Works both ways: the keyboard and mouse have neither a display nor a keypad to
+# confirm a passkey, and the PC does not require one for a gamepad either.
+CONFIG_BT_NIMBLE_SECURITY_ENABLE=y
+CONFIG_BT_NIMBLE_SM_LEGACY=y
+CONFIG_BT_NIMBLE_SM_SC=y
+
+# WATCH OUT, TRAP: this option is called "HID service" and sounds like a purely
+# server-side thing, but in esp_hid it gates THE WHOLE of nimble_hidh.c - that is,
+# the HOST side as well. Without it the link fails with "undefined reference to
+# esp_ble_hidh_init". It must be "y" even for a pure central.
+# Enabling it does NOT register any GATT service by itself: ble_svc_hid_init() is
+# called only from nimble_hidd.c, which we do not use (AGENTS.md 4.2).
+CONFIG_BT_NIMBLE_HID_SERVICE=y
+# One service instance is all the pad needs. The default of 2 reserves a larger
+# structure, and ble_svc_hid_add() takes it by value (i.e. on the caller's stack).
+CONFIG_BT_NIMBLE_SVC_HID_MAX_INSTANCES=1
+# These two options size the ble_svc_hid_params structure, which we NO LONGER USE:
+# the pad's HID service is written directly on GATT in ble_gamepad.c, because
+# ble_svc_hid stores the Report Map length in a uint8_t field and would truncate the
+# Xbox pad descriptor (334 B) to 78 B - see AGENTS.md 4.30. The smallest values are
+# kept so that no BSS is reserved for an unused service. The BT_NIMBLE_HID_SERVICE
+# option itself cannot be disabled, because it also gates the esp_hidh host (4.8).
+CONFIG_BT_NIMBLE_SVC_HID_MAX_RPTS=1
+
+# Connection reattempts inside the stack: DISABLED, and this is a reversal.
+#
+# It used to be on, with the rationale that reattempting inside NimBLE saves us writing our
+# own reconnect logic. We have since written that logic anyway - a candidate table with
+# freshness and cooldown - and the stack's version turned out to be actively harmful: NimBLE
+# retries up to three times and does NOT tell the application, so all our 6 s connect budget
+# gets eaten by silent retries and the only thing the log shows is "timed out".
+#
+# It cost this project two days. A keyboard that the C6/H2 controller connects to and then
+# loses at the first connection event produced nothing but a host-side timeout; the real
+# error - HCI 0x3E, "Connection Failed to be Established" - was invisible because NimBLE
+# swallowed it. With this off, the log says `disconnect; reason=574` 350 ms after the attempt
+# (AGENTS.md 4.35) and our own retry path takes over.
+CONFIG_BT_NIMBLE_ENABLE_CONN_REATTEMPT=n
+
+# --- Application ---
+# At INFO level NimBLE prints "GATT procedure initiated: notify" for EVERY
+# notification. With the pad running at 100 Hz that floods the console and makes our
+# own lines impossible to find - in one 60 s hardware test it was ~3000 lines of
+# noise. WARNING keeps errors and the things we actually want to see.
+CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y
+
+# The HID service definitions are built from app_main, and the GATT registration
+# path is not frugal with stack. The default of 3584 B is too tight.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=5120
+
+# The pad runs on real input mapping, not a test pattern. The pattern remains as a
+# diagnostic tool - enable it when the HID descriptor alone needs checking in
+# joy.cpl, without a keyboard and mouse.
+CONFIG_APP_GAMEPAD_SELFTEST=n
