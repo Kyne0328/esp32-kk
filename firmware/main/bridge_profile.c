@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
 #include "nvs.h"
 #include "sdkconfig.h"
 
@@ -19,6 +20,7 @@
 
 static const char *TAG = "profile";
 static const char *NVS_NS = "bridge_cfg";
+static const char *NVS_PROFILES = "profiles_v3";
 
 typedef struct {
     uint32_t version;
@@ -27,19 +29,22 @@ typedef struct {
 
 static profile_store_t s_store;
 static uint8_t s_active;
+static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 
 #define BIND(kind_, code_, btn_) { .kind=(kind_), .code=(code_), .target_button=(btn_) }
 
 static bridge_profile_t make_profile(const char *name, bool wasd_smoothing,
                                      uint16_t attack_ms, uint16_t release_ms,
-                                     uint8_t walk_percent, uint16_t mouse_smoothing_ms,
-                                     uint8_t curve, uint8_t ads_percent)
+                                     uint8_t walk_percent, uint16_t mouse_scale_div,
+                                     uint16_t mouse_smoothing_ms, uint8_t curve,
+                                     uint8_t ads_percent)
 {
     bridge_profile_t p = {
         .wasd_smoothing = wasd_smoothing,
         .wasd_attack_ms = attack_ms,
         .wasd_release_ms = release_ms,
         .walk_percent = walk_percent,
+        .mouse_scale_div = mouse_scale_div,
         .mouse_smoothing_ms = mouse_smoothing_ms,
         .mouse_curve_strength = curve,
         .ads_percent = ads_percent,
@@ -65,47 +70,134 @@ static bridge_profile_t make_profile(const char *name, bool wasd_smoothing,
         },
     };
     strncpy(p.name, name, sizeof(p.name) - 1);
+    p.name[sizeof(p.name) - 1] = '\0';
     return p;
+}
+
+static bridge_profile_t make_default_profile(uint8_t index)
+{
+    switch (index) {
+    case 0:
+        return make_profile("Raw", false, 0, 0,
+                            CONFIG_APP_WASD_WALK_PERCENT,
+                            CONFIG_APP_MOUSE_SCALE_DIV,
+                            0, 0, 100);
+    case 2:
+        return make_profile("Precision", true,
+                            CONFIG_APP_WASD_ATTACK_MS + 5,
+                            CONFIG_APP_WASD_RELEASE_MS,
+                            CONFIG_APP_WASD_WALK_PERCENT > 5
+                                ? CONFIG_APP_WASD_WALK_PERCENT - 5
+                                : CONFIG_APP_WASD_WALK_PERCENT,
+                            CONFIG_APP_MOUSE_SCALE_DIV,
+                            CONFIG_APP_MOUSE_SMOOTHING_MS + 30,
+                            CONFIG_APP_MOUSE_CURVE_STRENGTH < 75
+                                ? CONFIG_APP_MOUSE_CURVE_STRENGTH + 25
+                                : 100,
+                            CONFIG_APP_MOUSE_ADS_PERCENT > 10
+                                ? CONFIG_APP_MOUSE_ADS_PERCENT - 10
+                                : CONFIG_APP_MOUSE_ADS_PERCENT);
+    case 1:
+    default:
+        return make_profile("FPS", true,
+                            CONFIG_APP_WASD_ATTACK_MS,
+                            CONFIG_APP_WASD_RELEASE_MS,
+                            CONFIG_APP_WASD_WALK_PERCENT,
+                            CONFIG_APP_MOUSE_SCALE_DIV,
+                            CONFIG_APP_MOUSE_SMOOTHING_MS,
+                            CONFIG_APP_MOUSE_CURVE_STRENGTH,
+                            CONFIG_APP_MOUSE_ADS_PERCENT);
+    }
 }
 
 static void load_defaults(void)
 {
-    memset(&s_store, 0, sizeof(s_store));
-    s_store.version = BRIDGE_PROFILE_VERSION;
-    s_store.profiles[0] = make_profile("Raw", false, 0, 0,
-                                            CONFIG_APP_WASD_WALK_PERCENT,
-                                            0, 0, 100);
-    s_store.profiles[1] = make_profile("FPS", true,
-                                            CONFIG_APP_WASD_ATTACK_MS,
-                                            CONFIG_APP_WASD_RELEASE_MS,
-                                            CONFIG_APP_WASD_WALK_PERCENT,
-                                            CONFIG_APP_MOUSE_SMOOTHING_MS,
-                                            CONFIG_APP_MOUSE_CURVE_STRENGTH,
-                                            CONFIG_APP_MOUSE_ADS_PERCENT);
-    s_store.profiles[2] = make_profile("Precision", true,
-                                            CONFIG_APP_WASD_ATTACK_MS + 5,
-                                            CONFIG_APP_WASD_RELEASE_MS,
-                                            CONFIG_APP_WASD_WALK_PERCENT > 5
-                                                ? CONFIG_APP_WASD_WALK_PERCENT - 5
-                                                : CONFIG_APP_WASD_WALK_PERCENT,
-                                            CONFIG_APP_MOUSE_SMOOTHING_MS + 30,
-                                            CONFIG_APP_MOUSE_CURVE_STRENGTH < 75
-                                                ? CONFIG_APP_MOUSE_CURVE_STRENGTH + 25
-                                                : 100,
-                                            CONFIG_APP_MOUSE_ADS_PERCENT > 10
-                                                ? CONFIG_APP_MOUSE_ADS_PERCENT - 10
-                                                : CONFIG_APP_MOUSE_ADS_PERCENT);
+    profile_store_t defaults = {
+        .version = BRIDGE_PROFILE_VERSION,
+    };
+    for (uint8_t i = 0; i < BRIDGE_PROFILE_COUNT; i++) {
+        defaults.profiles[i] = make_default_profile(i);
+    }
+
+    taskENTER_CRITICAL(&s_mux);
+    s_store = defaults;
     s_active = 1;
+    taskEXIT_CRITICAL(&s_mux);
 }
 
-esp_err_t bridge_profiles_save(void)
+static bool profile_valid(const bridge_profile_t *p)
+{
+    if (!p ||
+        p->wasd_attack_ms > 250 ||
+        p->wasd_release_ms > 250 ||
+        p->walk_percent < 1 || p->walk_percent > 100 ||
+        p->mouse_scale_div < 1 || p->mouse_scale_div > 512 ||
+        p->mouse_smoothing_ms > 500 ||
+        p->mouse_curve_strength > 100 ||
+        p->ads_percent < 1 || p->ads_percent > 100 ||
+        p->ads_blend_ms > 250 ||
+        p->wheel_up_button > 12 ||
+        p->wheel_down_button > 12 ||
+        p->wheel_pulse_ms < 1 || p->wheel_pulse_ms > 250) {
+        return false;
+    }
+
+    for (uint8_t i = 0; i < BRIDGE_BINDING_COUNT; i++) {
+        if (p->bindings[i].target_button > 12) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool store_valid(const profile_store_t *store)
+{
+    if (!store || store->version != BRIDGE_PROFILE_VERSION) {
+        return false;
+    }
+    for (uint8_t i = 0; i < BRIDGE_PROFILE_COUNT; i++) {
+        if (!profile_valid(&store->profiles[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static esp_err_t save_active_index(uint8_t active)
 {
     nvs_handle_t h;
     esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);
     if (err != ESP_OK) {
         return err;
     }
-    err = nvs_set_u8(h, "active", s_active);
+    err = nvs_set_u8(h, "active", active);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    nvs_close(h);
+    return err;
+}
+
+esp_err_t bridge_profiles_save(void)
+{
+    profile_store_t snapshot;
+    uint8_t active;
+
+    taskENTER_CRITICAL(&s_mux);
+    snapshot = s_store;
+    active = s_active;
+    taskEXIT_CRITICAL(&s_mux);
+
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    err = nvs_set_blob(h, NVS_PROFILES, &snapshot, sizeof(snapshot));
+    if (err == ESP_OK) {
+        err = nvs_set_u8(h, "active", active);
+    }
     if (err == ESP_OK) {
         err = nvs_commit(h);
     }
@@ -115,37 +207,114 @@ esp_err_t bridge_profiles_save(void)
 
 esp_err_t bridge_profiles_init(void)
 {
-    /* Profile parameters are firmware/Kconfig defaults. Only the selected slot is persisted:
-     * recompiling with new tuning must take effect immediately instead of being shadowed by an
-     * old NVS blob from a previous build. */
     load_defaults();
 
     nvs_handle_t h;
-    esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);
+    esp_err_t err = nvs_open(NVS_NS, NVS_READONLY, &h);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        ESP_LOGI(TAG, "no saved runtime profiles; using firmware defaults");
+        return bridge_profiles_save();
+    }
     if (err != ESP_OK) {
         return err;
     }
 
-    uint8_t active = s_active;
+    profile_store_t candidate;
+    size_t size = sizeof(candidate);
+    if (nvs_get_blob(h, NVS_PROFILES, &candidate, &size) == ESP_OK &&
+        size == sizeof(candidate) && store_valid(&candidate)) {
+        taskENTER_CRITICAL(&s_mux);
+        s_store = candidate;
+        taskEXIT_CRITICAL(&s_mux);
+        ESP_LOGI(TAG, "loaded runtime profiles from NVS");
+    }
+
+    uint8_t active = 1;
     if (nvs_get_u8(h, "active", &active) == ESP_OK && active < BRIDGE_PROFILE_COUNT) {
+        taskENTER_CRITICAL(&s_mux);
         s_active = active;
+        taskEXIT_CRITICAL(&s_mux);
     }
     nvs_close(h);
 
-    err = bridge_profiles_save();
-    ESP_LOGI(TAG, "active profile %u/%u: %s", (unsigned)(s_active + 1),
-             (unsigned)BRIDGE_PROFILE_COUNT, s_store.profiles[s_active].name);
-    return err;
+    bridge_profile_t profile;
+    bridge_profile_get_active(&profile);
+    ESP_LOGI(TAG, "active profile %u/%u: %s", (unsigned)(bridge_profile_active_index() + 1),
+             (unsigned)BRIDGE_PROFILE_COUNT, profile.name);
+    return ESP_OK;
 }
 
-const bridge_profile_t *bridge_profile_active(void)
+esp_err_t bridge_profile_get(uint8_t index, bridge_profile_t *out)
 {
-    return &s_store.profiles[s_active];
+    if (!out || index >= BRIDGE_PROFILE_COUNT) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    taskENTER_CRITICAL(&s_mux);
+    *out = s_store.profiles[index];
+    taskEXIT_CRITICAL(&s_mux);
+    return ESP_OK;
+}
+
+esp_err_t bridge_profile_get_active(bridge_profile_t *out)
+{
+    if (!out) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    taskENTER_CRITICAL(&s_mux);
+    *out = s_store.profiles[s_active];
+    taskEXIT_CRITICAL(&s_mux);
+    return ESP_OK;
 }
 
 uint8_t bridge_profile_active_index(void)
 {
-    return s_active;
+    uint8_t active;
+    taskENTER_CRITICAL(&s_mux);
+    active = s_active;
+    taskEXIT_CRITICAL(&s_mux);
+    return active;
+}
+
+esp_err_t bridge_profile_set(uint8_t index, const bridge_profile_t *profile)
+{
+    if (index >= BRIDGE_PROFILE_COUNT || !profile_valid(profile)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    taskENTER_CRITICAL(&s_mux);
+    /* Names and source binding identities are firmware-owned. BLE configuration changes only
+     * tuning values and target controls, never the meaning/order of an input slot. */
+    bridge_profile_t next = *profile;
+    memcpy(next.name, s_store.profiles[index].name, sizeof(next.name));
+    for (uint8_t i = 0; i < BRIDGE_BINDING_COUNT; i++) {
+        next.bindings[i].kind = s_store.profiles[index].bindings[i].kind;
+        next.bindings[i].code = s_store.profiles[index].bindings[i].code;
+        next.bindings[i].reserved = 0;
+    }
+    s_store.profiles[index] = next;
+    taskEXIT_CRITICAL(&s_mux);
+    return ESP_OK;
+}
+
+esp_err_t bridge_profile_reset(uint8_t index)
+{
+    if (index >= BRIDGE_PROFILE_COUNT) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    bridge_profile_t profile = make_default_profile(index);
+    taskENTER_CRITICAL(&s_mux);
+    s_store.profiles[index] = profile;
+    taskEXIT_CRITICAL(&s_mux);
+    return ESP_OK;
+}
+
+esp_err_t bridge_profiles_reset_all(void)
+{
+    load_defaults();
+    return ESP_OK;
 }
 
 esp_err_t bridge_profile_set_active(uint8_t index)
@@ -153,14 +322,21 @@ esp_err_t bridge_profile_set_active(uint8_t index)
     if (index >= BRIDGE_PROFILE_COUNT) {
         return ESP_ERR_INVALID_ARG;
     }
+
+    taskENTER_CRITICAL(&s_mux);
     s_active = index;
-    const esp_err_t err = bridge_profiles_save();
-    ESP_LOGI(TAG, "profile -> %u/%u: %s", (unsigned)(s_active + 1),
-             (unsigned)BRIDGE_PROFILE_COUNT, s_store.profiles[s_active].name);
+    taskEXIT_CRITICAL(&s_mux);
+
+    const esp_err_t err = save_active_index(index);
+    bridge_profile_t profile;
+    bridge_profile_get(index, &profile);
+    ESP_LOGI(TAG, "profile -> %u/%u: %s", (unsigned)(index + 1),
+             (unsigned)BRIDGE_PROFILE_COUNT, profile.name);
     return err;
 }
 
 esp_err_t bridge_profile_cycle(void)
 {
-    return bridge_profile_set_active((uint8_t)((s_active + 1) % BRIDGE_PROFILE_COUNT));
+    return bridge_profile_set_active((uint8_t)((bridge_profile_active_index() + 1) %
+                                               BRIDGE_PROFILE_COUNT));
 }
