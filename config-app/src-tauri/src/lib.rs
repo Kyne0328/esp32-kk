@@ -1,0 +1,609 @@
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
+
+use btleplug::{
+    api::{Central, Characteristic, Manager as _, Peripheral as _, ScanFilter, WriteType},
+    platform::{Adapter, Manager, Peripheral},
+};
+use futures::StreamExt;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, State};
+use tokio::{sync::Mutex, time};
+use uuid::Uuid;
+
+const SERVICE_UUID: Uuid = Uuid::from_u128(0xf3641400_00b0_4240_ba50_05ca45bf8abc);
+const INFO_UUID: Uuid = Uuid::from_u128(0xf3641401_00b0_4240_ba50_05ca45bf8abc);
+const SETTINGS_UUID: Uuid = Uuid::from_u128(0xf3641402_00b0_4240_ba50_05ca45bf8abc);
+const BINDINGS_UUID: Uuid = Uuid::from_u128(0xf3641403_00b0_4240_ba50_05ca45bf8abc);
+const CONTROL_UUID: Uuid = Uuid::from_u128(0xf3641404_00b0_4240_ba50_05ca45bf8abc);
+const TELEMETRY_UUID: Uuid = Uuid::from_u128(0xf3641405_00b0_4240_ba50_05ca45bf8abc);
+
+const CTRL_SELECT_EDIT: u8 = 0x01;
+const CTRL_ACTIVATE: u8 = 0x02;
+const CTRL_SAVE_ALL: u8 = 0x03;
+const CTRL_RESET_EDIT: u8 = 0x04;
+const CTRL_RESET_ALL: u8 = 0x05;
+
+#[derive(Clone)]
+struct BleConnection {
+    peripheral: Peripheral,
+    info: Characteristic,
+    settings: Characteristic,
+    bindings: Characteristic,
+    control: Characteristic,
+    telemetry: Characteristic,
+}
+
+#[derive(Clone)]
+struct AppState {
+    adapter: Arc<Mutex<Option<Adapter>>>,
+    devices: Arc<Mutex<HashMap<String, Peripheral>>>,
+    connection: Arc<Mutex<Option<BleConnection>>>,
+    session: Arc<AtomicU64>,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self {
+            adapter: Arc::new(Mutex::new(None)),
+            devices: Arc::new(Mutex::new(HashMap::new())),
+            connection: Arc::new(Mutex::new(None)),
+            session: Arc::new(AtomicU64::new(0)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct DeviceSummary {
+    id: String,
+    name: String,
+    rssi: Option<i16>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct BridgeInfo {
+    protocol_version: u8,
+    profile_count: u8,
+    active_profile: u8,
+    edit_profile: u8,
+    dirty: bool,
+    telemetry_supported: bool,
+    telemetry_hz: u8,
+    profile_schema_version: u16,
+    firmware_version: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ProfileConfig {
+    index: u8,
+    wasd_smoothing: bool,
+    wasd_attack_ms: u16,
+    wasd_release_ms: u16,
+    walk_percent: u8,
+    mouse_scale_div: u16,
+    mouse_smoothing_ms: u16,
+    mouse_curve_strength: u8,
+    ads_percent: u8,
+    ads_blend_ms: u16,
+    wheel_up_button: u8,
+    wheel_down_button: u8,
+    wheel_pulse_ms: u16,
+    bindings: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct Telemetry {
+    active_profile: u8,
+    lx: i8,
+    ly: i8,
+    rx: i8,
+    ry: i8,
+    raw_dx: i16,
+    raw_dy: i16,
+    ema_x: i16,
+    ema_y: i16,
+    ads_percent: u8,
+    saturated: bool,
+    passthrough: bool,
+}
+
+fn get_u16(data: &[u8], offset: usize) -> Result<u16, String> {
+    let bytes = data
+        .get(offset..offset + 2)
+        .ok_or_else(|| "short BLE response".to_string())?;
+    Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
+}
+
+fn put_u16(data: &mut [u8], offset: usize, value: u16) {
+    let bytes = value.to_le_bytes();
+    data[offset] = bytes[0];
+    data[offset + 1] = bytes[1];
+}
+
+fn decode_info(data: &[u8]) -> Result<BridgeInfo, String> {
+    if data.len() < 8 {
+        return Err(format!("device info is only {} bytes", data.len()));
+    }
+
+    let firmware_version = if data.len() > 8 {
+        let bytes = &data[8..];
+        let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
+        String::from_utf8_lossy(&bytes[..end]).trim().to_string()
+    } else {
+        String::new()
+    };
+
+    Ok(BridgeInfo {
+        protocol_version: data[0],
+        profile_count: data[1],
+        active_profile: data[2],
+        edit_profile: data[3],
+        dirty: data[4] & 0x01 != 0,
+        telemetry_supported: data[4] & 0x02 != 0,
+        telemetry_hz: data[5],
+        profile_schema_version: get_u16(data, 6)?,
+        firmware_version,
+    })
+}
+
+fn decode_profile(settings: &[u8], bindings: &[u8]) -> Result<ProfileConfig, String> {
+    if settings.len() != 20 {
+        return Err(format!(
+            "settings response is {} bytes, expected 20",
+            settings.len()
+        ));
+    }
+    if bindings.len() != 15 {
+        return Err(format!(
+            "bindings response is {} bytes, expected 15",
+            bindings.len()
+        ));
+    }
+    if settings[0] != bindings[0] {
+        return Err("settings and bindings refer to different profiles".to_string());
+    }
+
+    Ok(ProfileConfig {
+        index: settings[0],
+        wasd_smoothing: settings[1] & 0x01 != 0,
+        wasd_attack_ms: get_u16(settings, 2)?,
+        wasd_release_ms: get_u16(settings, 4)?,
+        walk_percent: settings[6],
+        mouse_scale_div: get_u16(settings, 7)?,
+        mouse_smoothing_ms: get_u16(settings, 9)?,
+        mouse_curve_strength: settings[11],
+        ads_percent: settings[12],
+        ads_blend_ms: get_u16(settings, 13)?,
+        wheel_up_button: settings[15],
+        wheel_down_button: settings[16],
+        wheel_pulse_ms: get_u16(settings, 17)?,
+        bindings: bindings[1..].to_vec(),
+    })
+}
+
+fn encode_settings(profile: &ProfileConfig) -> Result<[u8; 20], String> {
+    validate_profile(profile)?;
+
+    let mut data = [0u8; 20];
+    data[0] = profile.index;
+    data[1] = u8::from(profile.wasd_smoothing);
+    put_u16(&mut data, 2, profile.wasd_attack_ms);
+    put_u16(&mut data, 4, profile.wasd_release_ms);
+    data[6] = profile.walk_percent;
+    put_u16(&mut data, 7, profile.mouse_scale_div);
+    put_u16(&mut data, 9, profile.mouse_smoothing_ms);
+    data[11] = profile.mouse_curve_strength;
+    data[12] = profile.ads_percent;
+    put_u16(&mut data, 13, profile.ads_blend_ms);
+    data[15] = profile.wheel_up_button;
+    data[16] = profile.wheel_down_button;
+    put_u16(&mut data, 17, profile.wheel_pulse_ms);
+    Ok(data)
+}
+
+fn encode_bindings(profile: &ProfileConfig) -> Result<[u8; 15], String> {
+    validate_profile(profile)?;
+    let mut data = [0u8; 15];
+    data[0] = profile.index;
+    data[1..].copy_from_slice(&profile.bindings);
+    Ok(data)
+}
+
+fn validate_profile(profile: &ProfileConfig) -> Result<(), String> {
+    if profile.index >= 3
+        || profile.wasd_attack_ms > 250
+        || profile.wasd_release_ms > 250
+        || !(1..=100).contains(&profile.walk_percent)
+        || !(1..=512).contains(&profile.mouse_scale_div)
+        || profile.mouse_smoothing_ms > 500
+        || profile.mouse_curve_strength > 100
+        || !(1..=100).contains(&profile.ads_percent)
+        || profile.ads_blend_ms > 250
+        || profile.wheel_up_button > 12
+        || profile.wheel_down_button > 12
+        || !(1..=250).contains(&profile.wheel_pulse_ms)
+        || profile.bindings.len() != 14
+        || profile.bindings.iter().any(|button| *button > 12)
+    {
+        return Err("profile contains a value outside the firmware limits".to_string());
+    }
+    Ok(())
+}
+
+fn decode_telemetry(data: &[u8]) -> Result<Telemetry, String> {
+    if data.len() != 16 {
+        return Err(format!("telemetry is {} bytes, expected 16", data.len()));
+    }
+    Ok(Telemetry {
+        active_profile: data[1],
+        lx: data[2] as i8,
+        ly: data[3] as i8,
+        rx: data[4] as i8,
+        ry: data[5] as i8,
+        raw_dx: i16::from_le_bytes([data[6], data[7]]),
+        raw_dy: i16::from_le_bytes([data[8], data[9]]),
+        ema_x: i16::from_le_bytes([data[10], data[11]]),
+        ema_y: i16::from_le_bytes([data[12], data[13]]),
+        ads_percent: data[14],
+        saturated: data[15] & 0x01 != 0,
+        passthrough: data[15] & 0x02 != 0,
+    })
+}
+
+fn find_characteristic(
+    peripheral: &Peripheral,
+    uuid: Uuid,
+    label: &str,
+) -> Result<Characteristic, String> {
+    peripheral
+        .characteristics()
+        .into_iter()
+        .find(|characteristic| characteristic.uuid == uuid)
+        .ok_or_else(|| format!("bridge is missing the {label} characteristic"))
+}
+
+async fn read_info_from(connection: &BleConnection) -> Result<BridgeInfo, String> {
+    let bytes = connection
+        .peripheral
+        .read(&connection.info)
+        .await
+        .map_err(|err| format!("cannot read device info: {err}"))?;
+    let info = decode_info(&bytes)?;
+    if info.protocol_version != 1 {
+        return Err(format!(
+            "unsupported BLE configuration protocol {}",
+            info.protocol_version
+        ));
+    }
+    Ok(info)
+}
+
+async fn send_control(
+    connection: &BleConnection,
+    command: u8,
+    arg: Option<u8>,
+) -> Result<(), String> {
+    let payload = match arg {
+        Some(value) => vec![command, value],
+        None => vec![command],
+    };
+    connection
+        .peripheral
+        .write(&connection.control, &payload, WriteType::WithResponse)
+        .await
+        .map_err(|err| format!("configuration command failed: {err}"))
+}
+
+#[tauri::command]
+async fn scan_bridges(state: State<'_, AppState>) -> Result<Vec<DeviceSummary>, String> {
+    let manager = Manager::new()
+        .await
+        .map_err(|err| format!("cannot initialize Bluetooth: {err}"))?;
+    let adapters = manager
+        .adapters()
+        .await
+        .map_err(|err| format!("cannot enumerate Bluetooth adapters: {err}"))?;
+    let adapter = adapters
+        .into_iter()
+        .next()
+        .ok_or_else(|| "no Bluetooth adapter is available".to_string())?;
+
+    adapter
+        .start_scan(ScanFilter {
+            services: vec![SERVICE_UUID],
+        })
+        .await
+        .map_err(|err| format!("cannot start BLE scan: {err}"))?;
+    time::sleep(Duration::from_millis(2200)).await;
+    let _ = adapter.stop_scan().await;
+
+    let peripherals = adapter
+        .peripherals()
+        .await
+        .map_err(|err| format!("cannot read BLE scan results: {err}"))?;
+
+    let mut summaries = Vec::new();
+    let mut devices = HashMap::new();
+
+    for peripheral in peripherals {
+        let Some(properties) = peripheral
+            .properties()
+            .await
+            .map_err(|err| format!("cannot read BLE device properties: {err}"))?
+        else {
+            continue;
+        };
+
+        let name = properties
+            .local_name
+            .clone()
+            .unwrap_or_else(|| "KBM XInput Bridge".to_string());
+        let service_match = properties.services.iter().any(|uuid| *uuid == SERVICE_UUID);
+        let name_match = name.contains("KBM XInput");
+        if !service_match && !name_match {
+            continue;
+        }
+
+        let id = peripheral.id().to_string();
+        summaries.push(DeviceSummary {
+            id: id.clone(),
+            name,
+            rssi: properties.rssi,
+        });
+        devices.insert(id, peripheral);
+    }
+
+    summaries.sort_by(|a, b| b.rssi.unwrap_or(i16::MIN).cmp(&a.rssi.unwrap_or(i16::MIN)));
+    *state.adapter.lock().await = Some(adapter);
+    *state.devices.lock().await = devices;
+    Ok(summaries)
+}
+
+#[tauri::command]
+async fn connect_bridge(
+    id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<BridgeInfo, String> {
+    /* A device-picker reconnect must not leave the previous peripheral subscribed in the
+     * background. Invalidate its notification task before establishing the new session. */
+    state.session.fetch_add(1, Ordering::SeqCst);
+    if let Some(old) = state.connection.lock().await.take() {
+        let _ = old.peripheral.unsubscribe(&old.telemetry).await;
+        if old.peripheral.is_connected().await.unwrap_or(false) {
+            let _ = old.peripheral.disconnect().await;
+        }
+    }
+
+    let peripheral = state
+        .devices
+        .lock()
+        .await
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| "that device is no longer in the scan results".to_string())?;
+
+    if !peripheral
+        .is_connected()
+        .await
+        .map_err(|err| format!("cannot query connection state: {err}"))?
+    {
+        peripheral
+            .connect()
+            .await
+            .map_err(|err| format!("cannot connect to bridge: {err}"))?;
+    }
+
+    peripheral
+        .discover_services()
+        .await
+        .map_err(|err| format!("cannot discover bridge services: {err}"))?;
+
+    let connection = BleConnection {
+        info: find_characteristic(&peripheral, INFO_UUID, "info")?,
+        settings: find_characteristic(&peripheral, SETTINGS_UUID, "settings")?,
+        bindings: find_characteristic(&peripheral, BINDINGS_UUID, "bindings")?,
+        control: find_characteristic(&peripheral, CONTROL_UUID, "control")?,
+        telemetry: find_characteristic(&peripheral, TELEMETRY_UUID, "telemetry")?,
+        peripheral: peripheral.clone(),
+    };
+
+    let info = read_info_from(&connection).await?;
+
+    let mut notifications = peripheral
+        .notifications()
+        .await
+        .map_err(|err| format!("cannot open telemetry stream: {err}"))?;
+    peripheral
+        .subscribe(&connection.telemetry)
+        .await
+        .map_err(|err| format!("cannot subscribe to telemetry: {err}"))?;
+
+    let session_id = state.session.fetch_add(1, Ordering::SeqCst) + 1;
+    *state.connection.lock().await = Some(connection.clone());
+
+    let session = state.session.clone();
+    let connection_slot = state.connection.clone();
+    let event_app = app.clone();
+    tokio::spawn(async move {
+        while let Some(notification) = notifications.next().await {
+            if session.load(Ordering::SeqCst) != session_id {
+                return;
+            }
+            if notification.uuid == TELEMETRY_UUID {
+                if let Ok(telemetry) = decode_telemetry(&notification.value) {
+                    let _ = event_app.emit("bridge-telemetry", telemetry);
+                }
+            }
+        }
+
+        if session.load(Ordering::SeqCst) == session_id {
+            *connection_slot.lock().await = None;
+            let _ = event_app.emit("bridge-disconnected", ());
+        }
+    });
+
+    let _ = app.emit("bridge-connected", info.clone());
+    Ok(info)
+}
+
+#[tauri::command]
+async fn disconnect_bridge(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.session.fetch_add(1, Ordering::SeqCst);
+    let connection = state.connection.lock().await.take();
+    if let Some(connection) = connection {
+        let _ = connection
+            .peripheral
+            .unsubscribe(&connection.telemetry)
+            .await;
+        if connection.peripheral.is_connected().await.unwrap_or(false) {
+            connection
+                .peripheral
+                .disconnect()
+                .await
+                .map_err(|err| format!("cannot disconnect bridge: {err}"))?;
+        }
+    }
+    let _ = app.emit("bridge-disconnected", ());
+    Ok(())
+}
+
+#[tauri::command]
+async fn get_bridge_info(state: State<'_, AppState>) -> Result<BridgeInfo, String> {
+    let guard = state.connection.lock().await;
+    let connection = guard
+        .as_ref()
+        .ok_or_else(|| "bridge is not connected".to_string())?;
+    read_info_from(connection).await
+}
+
+#[tauri::command]
+async fn read_profile(index: u8, state: State<'_, AppState>) -> Result<ProfileConfig, String> {
+    if index >= 3 {
+        return Err("profile index is out of range".to_string());
+    }
+
+    let guard = state.connection.lock().await;
+    let connection = guard
+        .as_ref()
+        .ok_or_else(|| "bridge is not connected".to_string())?;
+
+    send_control(connection, CTRL_SELECT_EDIT, Some(index)).await?;
+    let settings = connection
+        .peripheral
+        .read(&connection.settings)
+        .await
+        .map_err(|err| format!("cannot read profile tuning: {err}"))?;
+    let bindings = connection
+        .peripheral
+        .read(&connection.bindings)
+        .await
+        .map_err(|err| format!("cannot read profile mappings: {err}"))?;
+    decode_profile(&settings, &bindings)
+}
+
+#[tauri::command]
+async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Result<(), String> {
+    let settings = encode_settings(&profile)?;
+    let bindings = encode_bindings(&profile)?;
+
+    let guard = state.connection.lock().await;
+    let connection = guard
+        .as_ref()
+        .ok_or_else(|| "bridge is not connected".to_string())?;
+
+    connection
+        .peripheral
+        .write(&connection.settings, &settings, WriteType::WithResponse)
+        .await
+        .map_err(|err| format!("cannot update profile tuning: {err}"))?;
+    connection
+        .peripheral
+        .write(&connection.bindings, &bindings, WriteType::WithResponse)
+        .await
+        .map_err(|err| format!("cannot update profile mappings: {err}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn activate_profile(index: u8, state: State<'_, AppState>) -> Result<BridgeInfo, String> {
+    if index >= 3 {
+        return Err("profile index is out of range".to_string());
+    }
+    let guard = state.connection.lock().await;
+    let connection = guard
+        .as_ref()
+        .ok_or_else(|| "bridge is not connected".to_string())?;
+    send_control(connection, CTRL_ACTIVATE, Some(index)).await?;
+    read_info_from(connection).await
+}
+
+#[tauri::command]
+async fn save_profiles(state: State<'_, AppState>) -> Result<BridgeInfo, String> {
+    let guard = state.connection.lock().await;
+    let connection = guard
+        .as_ref()
+        .ok_or_else(|| "bridge is not connected".to_string())?;
+    send_control(connection, CTRL_SAVE_ALL, None).await?;
+    read_info_from(connection).await
+}
+
+#[tauri::command]
+async fn reset_profile(index: u8, state: State<'_, AppState>) -> Result<ProfileConfig, String> {
+    if index >= 3 {
+        return Err("profile index is out of range".to_string());
+    }
+    let guard = state.connection.lock().await;
+    let connection = guard
+        .as_ref()
+        .ok_or_else(|| "bridge is not connected".to_string())?;
+    send_control(connection, CTRL_SELECT_EDIT, Some(index)).await?;
+    send_control(connection, CTRL_RESET_EDIT, None).await?;
+
+    let settings = connection
+        .peripheral
+        .read(&connection.settings)
+        .await
+        .map_err(|err| format!("cannot read reset profile tuning: {err}"))?;
+    let bindings = connection
+        .peripheral
+        .read(&connection.bindings)
+        .await
+        .map_err(|err| format!("cannot read reset profile mappings: {err}"))?;
+    decode_profile(&settings, &bindings)
+}
+
+#[tauri::command]
+async fn reset_all_profiles(state: State<'_, AppState>) -> Result<BridgeInfo, String> {
+    let guard = state.connection.lock().await;
+    let connection = guard
+        .as_ref()
+        .ok_or_else(|| "bridge is not connected".to_string())?;
+    send_control(connection, CTRL_RESET_ALL, None).await?;
+    read_info_from(connection).await
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .manage(AppState::default())
+        .invoke_handler(tauri::generate_handler![
+            scan_bridges,
+            connect_bridge,
+            disconnect_bridge,
+            get_bridge_info,
+            read_profile,
+            write_profile,
+            activate_profile,
+            save_profiles,
+            reset_profile,
+            reset_all_profiles
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running KBM XInput Control");
+}

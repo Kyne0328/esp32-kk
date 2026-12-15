@@ -273,6 +273,33 @@ menu "HID bridge (application configuration)"
             Note that the console cannot stay on USB Serial/JTAG here: that peripheral and
             USB-OTG share GPIO19/20 on the S3, so the console has to move to UART.
 
+    config APP_BLE_CONFIG
+        bool "USB pad: BLE configuration service"
+        depends on APP_USB_PAD && SOC_BLE_SUPPORTED
+        default n
+        help
+            Keeps the USB XInput controller connected while a companion desktop app edits
+            profiles over a separate Bluetooth LE GATT service. Tuning changes apply live;
+            the app writes them to NVS only when Save to Device is pressed.
+
+            This service is intended for the USB pad chip. It does not replace the USB
+            controller identity and does not require Ctrl+Alt+G passthrough mode.
+
+    config APP_BLE_CONFIG_DEVICE_NAME
+        string "BLE configuration device name"
+        depends on APP_BLE_CONFIG
+        default "KBM XInput Bridge"
+
+    config APP_BLE_CONFIG_TELEMETRY_HZ
+        int "BLE configuration telemetry rate [Hz]"
+        depends on APP_BLE_CONFIG
+        range 1 50
+        default 20
+        help
+            Rate of live stick/mouse telemetry notifications sent to the desktop app.
+            This is deliberately far below the 1 kHz mapper rate so configuration traffic
+            does not become a second latency-sensitive data path.
+
     config APP_USB_HID_HOST
         bool "USB host role: read a keyboard and a mouse over USB"
         depends on SOC_USB_OTG_SUPPORTED

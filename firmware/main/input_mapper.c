@@ -40,6 +40,9 @@
 #include <string.h>
 
 #include "bridge_profile.h"
+#if CONFIG_APP_BLE_CONFIG
+#include "ble_config.h"
+#endif
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -123,7 +126,7 @@ static int32_t ema_step(int32_t *ema, int32_t sample, uint16_t smoothing_ms)
 static void stick_from_mouse(const hid_input_state_t *st, const bridge_profile_t *profile,
                              int8_t *out_x, int8_t *out_y, bool *saturated)
 {
-    int32_t div = CONFIG_APP_MOUSE_SCALE_DIV;
+    int32_t div = profile->mouse_scale_div;
     if (div < 1) div = 1;
 
     const int64_t denom = (int64_t)div * 400 * EMA_FRAC;
@@ -267,6 +270,13 @@ static void mapper_task(void *arg)
         IO_TAKE_STATE(&in);
 
         if (IO_SERVICE_MODE()) {
+#if CONFIG_APP_BLE_CONFIG
+            ble_config_telemetry_t telemetry = {
+                .passthrough = true,
+                .ads_percent = 100,
+            };
+            ble_config_set_telemetry(&telemetry);
+#endif
             IO_PASSTHROUGH_SEND(&in);
             continue;
         }
@@ -280,22 +290,25 @@ static void mapper_task(void *arg)
         }
         profile_hotkey_was_down = profile_combo;
 
-        const bridge_profile_t *profile = bridge_profile_active();
+        bridge_profile_t profile;
+        if (bridge_profile_get_active(&profile) != ESP_OK) {
+            continue;
+        }
 
         gamepad_state_t out = {0};
-        set_wasd_axes(&in, profile, now, &lx, &ly, &out.lx, &out.ly);
+        set_wasd_axes(&in, &profile, now, &lx, &ly, &out.lx, &out.ly);
 
         bool saturated = false;
-        stick_from_mouse(&in, profile, &out.rx, &out.ry, &saturated);
+        stick_from_mouse(&in, &profile, &out.rx, &out.ry, &saturated);
         mouse_saturated += saturated ? 1u : 0u;
 
-        const int16_t ads_target = (in.mouse_buttons & 0x02) ? profile->ads_percent : 100;
-        input_transition_set_target(&ads, ads_target, now, profile->ads_blend_ms);
+        const int16_t ads_target = (in.mouse_buttons & 0x02) ? profile.ads_percent : 100;
+        input_transition_set_target(&ads, ads_target, now, profile.ads_blend_ms);
         int16_t ads_percent = input_transition_step(&ads, now);
         out.rx = clamp_axis((int32_t)out.rx * ads_percent / 100);
         out.ry = clamp_axis((int32_t)out.ry * ads_percent / 100);
 
-        out.buttons = buttons_from_state(&in, profile, profile_combo);
+        out.buttons = buttons_from_state(&in, &profile, profile_combo);
         out.dpad = profile_combo ? 0 : dpad_from_keys(&in);
 
 #if CONFIG_APP_DEBUG_INPUT_TELEMETRY
@@ -304,19 +317,36 @@ static void mapper_task(void *arg)
             ESP_LOGI(TAG, "CAL profile=%s raw_dx=%" PRId32 " raw_dy=%" PRId32
                           " ema_x=%" PRId32 " ema_y=%" PRId32
                           " lx=%d ly=%d rx=%d ry=%d ads=%d sat=%d",
-                     profile->name, in.mouse_dx, in.mouse_dy,
+                     profile.name, in.mouse_dx, in.mouse_dy,
                      s_ema_x / EMA_FRAC, s_ema_y / EMA_FRAC,
                      out.lx, out.ly, out.rx, out.ry, ads_percent, saturated);
         }
 #endif
 
-        if (in.mouse_wheel > 0 && profile->wheel_up_button) {
-            wheel_up_until = now + (int64_t)profile->wheel_pulse_ms * 1000;
-        } else if (in.mouse_wheel < 0 && profile->wheel_down_button) {
-            wheel_down_until = now + (int64_t)profile->wheel_pulse_ms * 1000;
+#if CONFIG_APP_BLE_CONFIG
+        ble_config_telemetry_t telemetry = {
+            .lx = out.lx,
+            .ly = out.ly,
+            .rx = out.rx,
+            .ry = out.ry,
+            .raw_dx = clamp_i16(in.mouse_dx),
+            .raw_dy = clamp_i16(in.mouse_dy),
+            .ema_x = clamp_i16(s_ema_x / EMA_FRAC),
+            .ema_y = clamp_i16(s_ema_y / EMA_FRAC),
+            .ads_percent = (uint8_t)ads_percent,
+            .saturated = saturated,
+            .passthrough = false,
+        };
+        ble_config_set_telemetry(&telemetry);
+#endif
+
+        if (in.mouse_wheel > 0 && profile.wheel_up_button) {
+            wheel_up_until = now + (int64_t)profile.wheel_pulse_ms * 1000;
+        } else if (in.mouse_wheel < 0 && profile.wheel_down_button) {
+            wheel_down_until = now + (int64_t)profile.wheel_pulse_ms * 1000;
         }
-        if (now < wheel_up_until) out.buttons |= button_bit(profile->wheel_up_button);
-        if (now < wheel_down_until) out.buttons |= button_bit(profile->wheel_down_button);
+        if (now < wheel_up_until) out.buttons |= button_bit(profile.wheel_up_button);
+        if (now < wheel_down_until) out.buttons |= button_bit(profile.wheel_down_button);
 
 #if CONFIG_APP_DEBUG_PAD_RATE_PROBE
         static bool probe_toggle;
@@ -351,7 +381,7 @@ static void mapper_task(void *arg)
                 last_log_us = now;
                 prev_logged = out;
                 ESP_LOGI(TAG, "pad[%s]: L(%4d,%4d) R(%4d,%4d) btn=0x%03x dpad=0x%x",
-                         profile->name, out.lx, out.ly, out.rx, out.ry, out.buttons, out.dpad);
+                         profile.name, out.lx, out.ly, out.rx, out.ry, out.buttons, out.dpad);
             }
         }
 
@@ -359,7 +389,7 @@ static void mapper_task(void *arg)
             const uint32_t sat_pct = mapper_ticks ? (mouse_saturated * 100u / mapper_ticks) : 0;
             ESP_LOGI(TAG, "stats: ticks=%" PRIu32 " send-busy=%" PRIu32
                           " mouse-saturated=%" PRIu32 "%% profile=%s",
-                     mapper_ticks, send_busy, sat_pct, profile->name);
+                     mapper_ticks, send_busy, sat_pct, profile.name);
             mapper_ticks = 0;
             send_busy = 0;
             mouse_saturated = 0;
@@ -370,22 +400,17 @@ static void mapper_task(void *arg)
 
 esp_err_t input_mapper_start(void)
 {
-    esp_err_t err = bridge_profiles_init();
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "profile storage unavailable: %s; continuing with defaults",
-                 esp_err_to_name(err));
-    }
-
     if (xTaskCreate(mapper_task, "mapper", 4096, NULL, 5, NULL) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
 
-    const bridge_profile_t *p = bridge_profile_active();
+    bridge_profile_t p;
+    ESP_ERROR_CHECK(bridge_profile_get_active(&p));
     ESP_LOGI(TAG, "input mapping enabled (%d Hz, profile=%s, WASD=%s %u/%u ms, "
-                  "mouse EMA=%u ms curve=%u ADS=%u%%)",
-             CONFIG_APP_REPORT_RATE_HZ, p->name, p->wasd_smoothing ? "smooth" : "raw",
-             p->wasd_attack_ms, p->wasd_release_ms, p->mouse_smoothing_ms,
-             p->mouse_curve_strength, p->ads_percent);
+                  "mouse div=%u EMA=%u ms curve=%u ADS=%u%%)",
+             CONFIG_APP_REPORT_RATE_HZ, p.name, p.wasd_smoothing ? "smooth" : "raw",
+             p.wasd_attack_ms, p.wasd_release_ms, p.mouse_scale_div,
+             p.mouse_smoothing_ms, p.mouse_curve_strength, p.ads_percent);
     ESP_LOGI(TAG, "profile hotkey: Ctrl+Alt+P");
     return ESP_OK;
 }

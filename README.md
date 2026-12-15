@@ -62,6 +62,19 @@ changing the USB/BLE transport architecture:
 
 See [docs/INPUT-PROFILES.md](docs/INPUT-PROFILES.md) for tuning and calibration.
 
+### Desktop configuration app
+
+The USB `s3pad` build also advertises a dedicated BLE settings service while remaining connected
+to Windows as the wired Xbox 360 controller. The companion **KBM XInput Control** app can change
+WASD timings, mouse curves, ADS, mappings and profiles live, then persist them to NVS without a
+rebuild, reflash, CP2102 connection or XInput disconnect.
+
+- App source and Windows build instructions: [config-app/README.md](config-app/README.md)
+- BLE wire protocol: [docs/BLE-CONFIG.md](docs/BLE-CONFIG.md)
+
+`Ctrl+Alt+G` still switches the USB identity into keyboard/mouse passthrough when that is wanted;
+normal tuning through the BLE app does **not** switch USB identity.
+
 *Polish version of this document: [`README.pl.md`](README.pl.md). Engineering notes, findings
 and traps, with the evidence behind every decision: [`AGENTS.md`](AGENTS.md).*
 

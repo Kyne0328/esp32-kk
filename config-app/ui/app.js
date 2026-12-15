@@ -1,0 +1,596 @@
+(() => {
+  "use strict";
+
+  const tauri = window.__TAURI__;
+  if (!tauri?.core?.invoke || !tauri?.event?.listen) {
+    document.body.innerHTML = "<p style='padding:24px;font-family:sans-serif'>This interface must run inside the Tauri desktop app.</p>";
+    return;
+  }
+
+  const { invoke } = tauri.core;
+  const { listen } = tauri.event;
+
+  const PROFILE_NAMES = ["Raw", "FPS", "Precision"];
+  const INPUT_NAMES = [
+    "Mouse 1", "Mouse 2", "Mouse 3", "Mouse 4", "Mouse 5",
+    "Space", "Left Shift", "Left Ctrl", "E", "Q", "R", "F", "Tab", "Esc"
+  ];
+  const BUTTON_NAMES = [
+    "Disabled", "RT", "LT", "R3", "A", "L3", "B", "X", "Y", "LB", "RB", "View", "Menu"
+  ];
+
+  const state = {
+    connected: false,
+    connecting: false,
+    deviceName: "",
+    info: null,
+    profile: null,
+    selectedProfile: 1,
+    telemetry: null,
+    hydrating: false,
+    unsaved: false,
+    liveWriteTimer: null,
+    toastTimer: null
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const qsa = (selector) => [...document.querySelectorAll(selector)];
+
+  function showToast(message, error = false) {
+    const toast = $("toast");
+    toast.textContent = message;
+    toast.classList.toggle("is-error", error);
+    toast.classList.add("is-visible");
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => toast.classList.remove("is-visible"), 2800);
+  }
+
+  function errorMessage(error) {
+    if (typeof error === "string") return error;
+    if (error?.message) return error.message;
+    return String(error);
+  }
+
+  function setBusy(message) {
+    $("live-state").textContent = message;
+  }
+
+  function updateConnectionUi() {
+    const card = $("connection-card");
+    card.classList.toggle("is-connected", state.connected);
+    $("connection-title").textContent = state.connected ? state.deviceName || "KBM XInput Bridge" : "Bridge offline";
+    $("connection-subtitle").textContent = state.connected
+      ? "BLE settings link connected"
+      : state.connecting
+        ? "Connecting…"
+        : "Select to connect over BLE";
+
+    $("offline-banner").classList.toggle("is-hidden", state.connected);
+    $("save-profile").disabled = !state.connected || !state.unsaved;
+    $("activate-profile").disabled = !state.connected || state.info?.active_profile === state.selectedProfile;
+    $("reset-profile").disabled = !state.connected;
+
+    if (!state.connected) {
+      $("live-state").textContent = state.connecting ? "Connecting…" : "Not connected";
+    } else if (state.unsaved) {
+      $("live-state").textContent = "Unsaved live changes";
+    } else {
+      $("live-state").textContent = "Synced";
+    }
+
+    const disable = !state.connected;
+    document.querySelectorAll(".view input, .view select").forEach((control) => {
+      control.disabled = disable;
+    });
+  }
+
+  function updateInfoUi() {
+    const info = state.info;
+    if (!info) {
+      $("firmware-label").textContent = "Firmware —";
+      $("protocol-label").textContent = "BLE protocol —";
+      $("diag-telemetry-rate").textContent = "—";
+      $("diag-protocol").textContent = "—";
+      $("diag-schema").textContent = "—";
+      updateProfileTabs();
+      return;
+    }
+
+    $("firmware-label").textContent = `Firmware ${info.firmware_version || "unknown"}`;
+    $("protocol-label").textContent = `BLE protocol v${info.protocol_version}`;
+    $("diag-telemetry-rate").textContent = `${info.telemetry_hz} Hz`;
+    $("diag-protocol").textContent = `v${info.protocol_version}`;
+    $("diag-schema").textContent = `v${info.profile_schema_version}`;
+    updateProfileTabs();
+  }
+
+  function updateProfileTabs() {
+    qsa(".profile-tab").forEach((button) => {
+      const index = Number(button.dataset.profile);
+      button.classList.toggle("is-selected", index === state.selectedProfile);
+      button.classList.toggle("is-active-profile", state.info?.active_profile === index);
+      button.setAttribute("aria-selected", String(index === state.selectedProfile));
+    });
+    $("activate-profile").disabled = !state.connected || state.info?.active_profile === state.selectedProfile;
+  }
+
+  function buildButtonOptions(select, selected = 0) {
+    select.replaceChildren();
+    BUTTON_NAMES.forEach((label, value) => {
+      const option = document.createElement("option");
+      option.value = String(value);
+      option.textContent = label;
+      option.selected = value === Number(selected);
+      select.append(option);
+    });
+  }
+
+  function buildMappings() {
+    const list = $("mapping-list");
+    list.replaceChildren();
+
+    INPUT_NAMES.forEach((inputName, index) => {
+      const row = document.createElement("div");
+      row.className = "mapping-row";
+
+      const label = document.createElement("label");
+      const select = document.createElement("select");
+      select.id = `mapping-${index}`;
+      label.htmlFor = select.id;
+      label.textContent = inputName;
+
+      buildButtonOptions(select, 0);
+      select.addEventListener("change", () => {
+        if (!state.profile) return;
+        state.profile.bindings[index] = Number(select.value);
+        queueLiveWrite();
+      });
+
+      row.append(label, select);
+      list.append(row);
+    });
+
+    buildButtonOptions($("wheel-up"), 0);
+    buildButtonOptions($("wheel-down"), 0);
+  }
+
+  function setOutput(id, value) {
+    $(id).textContent = value;
+  }
+
+  function updateCurve() {
+    const strength = Number($("curve-strength").value) / 100;
+    const points = [];
+    for (let i = 0; i <= 40; i += 1) {
+      const x = i / 40;
+      const y = (1 - strength) * x + strength * x * x;
+      const px = 20 + x * 280;
+      const py = 170 - y * 150;
+      points.push(`${i === 0 ? "M" : "L"}${px.toFixed(1)} ${py.toFixed(1)}`);
+    }
+    $("curve-path").setAttribute("d", points.join(" "));
+    setOutput("curve-value", `${Math.round(strength * 100)}%`);
+    updateCurveLiveDot();
+  }
+
+  function updateCurveLiveDot() {
+    const telemetry = state.telemetry;
+    if (!telemetry) {
+      $("curve-live-dot").setAttribute("cx", "20");
+      $("curve-live-dot").setAttribute("cy", "170");
+      return;
+    }
+    const magnitude = Math.min(1, Math.hypot(telemetry.rx, telemetry.ry) / 127);
+    const strength = Number($("curve-strength").value) / 100;
+    const y = (1 - strength) * magnitude + strength * magnitude * magnitude;
+    $("curve-live-dot").setAttribute("cx", String(20 + magnitude * 280));
+    $("curve-live-dot").setAttribute("cy", String(170 - y * 150));
+  }
+
+  function syncProfileToForm() {
+    const p = state.profile;
+    if (!p) return;
+
+    state.hydrating = true;
+    $("wasd-smoothing").checked = p.wasd_smoothing;
+    $("wasd-attack").value = p.wasd_attack_ms;
+    $("wasd-release").value = p.wasd_release_ms;
+    $("walk-percent").value = p.walk_percent;
+    $("mouse-scale").value = p.mouse_scale_div;
+    $("mouse-smoothing").value = p.mouse_smoothing_ms;
+    $("curve-strength").value = p.mouse_curve_strength;
+    $("ads-percent").value = p.ads_percent;
+    $("ads-blend").value = p.ads_blend_ms;
+    $("wheel-up").value = p.wheel_up_button;
+    $("wheel-down").value = p.wheel_down_button;
+    $("wheel-pulse").value = p.wheel_pulse_ms;
+
+    p.bindings.forEach((value, index) => {
+      const select = $(`mapping-${index}`);
+      if (select) select.value = value;
+    });
+
+    updateValueLabels();
+    updateCurve();
+    state.hydrating = false;
+  }
+
+  function updateValueLabels() {
+    setOutput("wasd-attack-value", `${$("wasd-attack").value} ms`);
+    setOutput("wasd-release-value", `${$("wasd-release").value} ms`);
+    setOutput("walk-percent-value", `${$("walk-percent").value}%`);
+    setOutput("mouse-scale-value", $("mouse-scale").value);
+    setOutput("mouse-smoothing-value", `${$("mouse-smoothing").value} ms`);
+    setOutput("ads-percent-value", `${$("ads-percent").value}%`);
+    setOutput("ads-blend-value", `${$("ads-blend").value} ms`);
+    setOutput("wheel-pulse-value", `${$("wheel-pulse").value} ms`);
+    $("mouse-scale-hint").textContent =
+      `Full stick at ~${(Number($("mouse-scale").value) * 400).toLocaleString()} counts/s`;
+    updateCurve();
+  }
+
+  function formToProfile() {
+    if (!state.profile) return null;
+    return {
+      ...state.profile,
+      wasd_smoothing: $("wasd-smoothing").checked,
+      wasd_attack_ms: Number($("wasd-attack").value),
+      wasd_release_ms: Number($("wasd-release").value),
+      walk_percent: Number($("walk-percent").value),
+      mouse_scale_div: Number($("mouse-scale").value),
+      mouse_smoothing_ms: Number($("mouse-smoothing").value),
+      mouse_curve_strength: Number($("curve-strength").value),
+      ads_percent: Number($("ads-percent").value),
+      ads_blend_ms: Number($("ads-blend").value),
+      wheel_up_button: Number($("wheel-up").value),
+      wheel_down_button: Number($("wheel-down").value),
+      wheel_pulse_ms: Number($("wheel-pulse").value),
+      bindings: state.profile.bindings.slice()
+    };
+  }
+
+  async function flushLiveWrite() {
+    clearTimeout(state.liveWriteTimer);
+    state.liveWriteTimer = null;
+    if (!state.connected || !state.profile || state.hydrating) return;
+
+    const profile = formToProfile();
+    if (!profile) return;
+    state.profile = profile;
+
+    await invoke("write_profile", { profile });
+    state.unsaved = true;
+    updateConnectionUi();
+  }
+
+  function queueLiveWrite() {
+    if (state.hydrating || !state.connected || !state.profile) return;
+    state.profile = formToProfile();
+    updateValueLabels();
+    clearTimeout(state.liveWriteTimer);
+    setBusy("Applying live…");
+    state.liveWriteTimer = setTimeout(async () => {
+      state.liveWriteTimer = null;
+      try {
+        await invoke("write_profile", { profile: state.profile });
+        state.unsaved = true;
+        updateConnectionUi();
+      } catch (error) {
+        showToast(errorMessage(error), true);
+        setBusy("Write failed");
+      }
+    }, 120);
+  }
+
+  async function loadProfile(index) {
+    if (!state.connected) {
+      state.selectedProfile = index;
+      updateProfileTabs();
+      return;
+    }
+
+    try {
+      await flushLiveWrite();
+      state.hydrating = true;
+      setBusy(`Loading ${PROFILE_NAMES[index]}…`);
+      const profile = await invoke("read_profile", { index });
+      state.profile = profile;
+      state.selectedProfile = index;
+      syncProfileToForm();
+      updateProfileTabs();
+      updateConnectionUi();
+    } catch (error) {
+      showToast(errorMessage(error), true);
+    } finally {
+      state.hydrating = false;
+    }
+  }
+
+  async function connectDevice(device) {
+    if (state.connecting) return;
+    state.connecting = true;
+    state.deviceName = device.name;
+    updateConnectionUi();
+    setBusy("Connecting…");
+
+    try {
+      const info = await invoke("connect_bridge", { id: device.id });
+      state.connected = true;
+      state.info = info;
+      state.selectedProfile = info.active_profile;
+      state.unsaved = info.dirty;
+      if ($("device-dialog").open) $("device-dialog").close();
+      updateConnectionUi();
+      updateInfoUi();
+      await loadProfile(info.active_profile);
+      showToast("Bridge connected. Changes now apply live.");
+    } catch (error) {
+      showToast(errorMessage(error), true);
+      state.connected = false;
+      state.info = null;
+      updateConnectionUi();
+    } finally {
+      state.connecting = false;
+      updateConnectionUi();
+    }
+  }
+
+  async function disconnectCurrent() {
+    try {
+      await invoke("disconnect_bridge");
+    } catch (error) {
+      showToast(errorMessage(error), true);
+    }
+    state.connected = false;
+    state.info = null;
+    state.profile = null;
+    state.unsaved = false;
+    updateConnectionUi();
+    updateInfoUi();
+  }
+
+  function renderDevices(devices) {
+    const list = $("device-list");
+    list.replaceChildren();
+
+    if (state.connected) {
+      const disconnect = document.createElement("button");
+      disconnect.type = "button";
+      disconnect.className = "device-option";
+      const copy = document.createElement("span");
+      const title = document.createElement("strong");
+      title.textContent = "Disconnect current bridge";
+      const sub = document.createElement("small");
+      sub.textContent = state.deviceName || "KBM XInput Bridge";
+      copy.append(title, sub);
+      disconnect.append(copy);
+      disconnect.addEventListener("click", async () => {
+        await disconnectCurrent();
+        $("device-dialog").close();
+      });
+      list.append(disconnect);
+    }
+
+    if (!devices.length) {
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = "No KBM XInput configuration service was found. Make sure the s3pad is powered and BLE configuration is enabled.";
+      list.append(empty);
+      return;
+    }
+
+    devices.forEach((device) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "device-option";
+
+      const copy = document.createElement("span");
+      const title = document.createElement("strong");
+      title.textContent = device.name;
+      const sub = document.createElement("small");
+      sub.textContent = device.id;
+      copy.append(title, sub);
+
+      const rssi = document.createElement("span");
+      rssi.className = "rssi";
+      rssi.textContent = device.rssi === null || device.rssi === undefined ? "BLE" : `${device.rssi} dBm`;
+
+      button.append(copy, rssi);
+      button.addEventListener("click", () => connectDevice(device));
+      list.append(button);
+    });
+  }
+
+  async function scanDevices(showDialog = true, autoConnectSingle = false) {
+    const dialog = $("device-dialog");
+    if (showDialog && !dialog.open) dialog.showModal();
+
+    $("scan-state").style.display = "flex";
+    $("scan-state").lastElementChild.textContent = "Scanning nearby BLE devices…";
+    $("device-list").replaceChildren();
+    $("rescan-button").disabled = true;
+
+    try {
+      const devices = await invoke("scan_bridges");
+      renderDevices(devices);
+      $("scan-state").style.display = "none";
+
+      if (autoConnectSingle && devices.length === 1 && !state.connected) {
+        await connectDevice(devices[0]);
+      }
+    } catch (error) {
+      $("scan-state").style.display = "flex";
+      $("scan-state").querySelector(".spinner").style.display = "none";
+      $("scan-state").lastElementChild.textContent = errorMessage(error);
+      showToast(errorMessage(error), true);
+    } finally {
+      $("rescan-button").disabled = false;
+    }
+  }
+
+  function moveStick(dot, x, y) {
+    const px = 50 + Math.max(-1, Math.min(1, x / 127)) * 45;
+    const py = 50 + Math.max(-1, Math.min(1, y / 127)) * 45;
+    dot.style.left = `${px}%`;
+    dot.style.top = `${py}%`;
+  }
+
+  function updateTelemetry(telemetry) {
+    state.telemetry = telemetry;
+    moveStick($("left-stick-dot"), telemetry.lx, telemetry.ly);
+    moveStick($("diag-left-dot"), telemetry.lx, telemetry.ly);
+    moveStick($("diag-right-dot"), telemetry.rx, telemetry.ry);
+
+    $("left-stick-readout").textContent = `${telemetry.lx}, ${telemetry.ly}`;
+    $("diag-left-readout").textContent = `${telemetry.lx}, ${telemetry.ly}`;
+    $("diag-right-readout").textContent = `${telemetry.rx}, ${telemetry.ry}`;
+
+    $("metric-raw-x").textContent = telemetry.raw_dx;
+    $("metric-raw-y").textContent = telemetry.raw_dy;
+    $("metric-ema-x").textContent = telemetry.ema_x;
+    $("metric-ema-y").textContent = telemetry.ema_y;
+    $("metric-ads").textContent = `${telemetry.ads_percent}%`;
+    $("metric-saturation").textContent = telemetry.saturated ? "Yes" : "No";
+    $("metric-saturation").style.color = telemetry.saturated ? "var(--warning)" : "";
+
+    if (state.info && state.info.active_profile !== telemetry.active_profile) {
+      state.info.active_profile = telemetry.active_profile;
+      updateProfileTabs();
+    }
+    updateCurveLiveDot();
+  }
+
+  function bindRange(id, field) {
+    $(id).addEventListener("input", () => {
+      if (!state.profile) return;
+      state.profile[field] = Number($(id).value);
+      queueLiveWrite();
+    });
+  }
+
+  function wireUi() {
+    buildMappings();
+    updateCurve();
+
+    qsa(".nav-item").forEach((button) => {
+      button.addEventListener("click", () => {
+        qsa(".nav-item").forEach((item) => item.classList.toggle("is-active", item === button));
+        qsa(".view").forEach((view) => view.classList.remove("is-visible"));
+        $(`view-${button.dataset.view}`).classList.add("is-visible");
+      });
+    });
+
+    qsa(".profile-tab").forEach((button) => {
+      button.addEventListener("click", () => loadProfile(Number(button.dataset.profile)));
+    });
+
+    $("connection-card").addEventListener("click", () => scanDevices(true));
+    $("banner-connect").addEventListener("click", () => scanDevices(true));
+    $("rescan-button").addEventListener("click", () => scanDevices(false));
+
+    $("wasd-smoothing").addEventListener("change", () => {
+      if (!state.profile) return;
+      state.profile.wasd_smoothing = $("wasd-smoothing").checked;
+      queueLiveWrite();
+    });
+
+    bindRange("wasd-attack", "wasd_attack_ms");
+    bindRange("wasd-release", "wasd_release_ms");
+    bindRange("walk-percent", "walk_percent");
+    bindRange("mouse-scale", "mouse_scale_div");
+    bindRange("mouse-smoothing", "mouse_smoothing_ms");
+    bindRange("curve-strength", "mouse_curve_strength");
+    bindRange("ads-percent", "ads_percent");
+    bindRange("ads-blend", "ads_blend_ms");
+    bindRange("wheel-pulse", "wheel_pulse_ms");
+
+    $("wheel-up").addEventListener("change", () => {
+      if (!state.profile) return;
+      state.profile.wheel_up_button = Number($("wheel-up").value);
+      queueLiveWrite();
+    });
+    $("wheel-down").addEventListener("change", () => {
+      if (!state.profile) return;
+      state.profile.wheel_down_button = Number($("wheel-down").value);
+      queueLiveWrite();
+    });
+
+    $("save-profile").addEventListener("click", async () => {
+      try {
+        await flushLiveWrite();
+        state.info = await invoke("save_profiles");
+        state.unsaved = false;
+        updateConnectionUi();
+        updateInfoUi();
+        showToast("Profiles saved to the ESP32.");
+      } catch (error) {
+        showToast(errorMessage(error), true);
+      }
+    });
+
+    $("activate-profile").addEventListener("click", async () => {
+      try {
+        await flushLiveWrite();
+        state.info = await invoke("activate_profile", { index: state.selectedProfile });
+        updateInfoUi();
+        updateConnectionUi();
+        showToast(`${PROFILE_NAMES[state.selectedProfile]} is now active.`);
+      } catch (error) {
+        showToast(errorMessage(error), true);
+      }
+    });
+
+    $("reset-profile").addEventListener("click", async () => {
+      if (!state.connected) return;
+      const name = PROFILE_NAMES[state.selectedProfile];
+      if (!window.confirm(`Reset ${name} to the firmware defaults? This reset is saved immediately.`)) {
+        return;
+      }
+      try {
+        clearTimeout(state.liveWriteTimer);
+        state.liveWriteTimer = null;
+        state.profile = await invoke("reset_profile", { index: state.selectedProfile });
+        state.info = await invoke("get_bridge_info");
+        state.unsaved = false;
+        syncProfileToForm();
+        updateConnectionUi();
+        updateInfoUi();
+        showToast(`${name} reset to defaults.`);
+      } catch (error) {
+        showToast(errorMessage(error), true);
+      }
+    });
+
+    updateConnectionUi();
+    updateInfoUi();
+  }
+
+  async function bootstrap() {
+    wireUi();
+
+    await listen("bridge-telemetry", (event) => {
+      updateTelemetry(event.payload);
+    });
+
+    await listen("bridge-disconnected", () => {
+      if (!state.connected && !state.connecting) return;
+      state.connected = false;
+      state.connecting = false;
+      state.info = null;
+      state.profile = null;
+      state.unsaved = false;
+      updateConnectionUi();
+      updateInfoUi();
+      showToast("BLE settings link disconnected.", true);
+    });
+
+    await listen("bridge-connected", (event) => {
+      state.info = event.payload;
+      updateInfoUi();
+    });
+
+    scanDevices(false, true).catch(() => {});
+  }
+
+  bootstrap();
+})();

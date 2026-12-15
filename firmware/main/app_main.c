@@ -32,6 +32,15 @@
 #if CONFIG_APP_ENABLE_GAMEPAD
 #include "ble_gamepad.h"
 #endif
+#if CONFIG_APP_BLE_CONFIG
+#include "ble_config.h"
+#endif
+#if CONFIG_APP_BLE_CONFIG || \
+    (!CONFIG_APP_GAMEPAD_SELFTEST && \
+     (CONFIG_APP_USB_PAD || \
+      (CONFIG_APP_ENABLE_GAMEPAD && (CONFIG_APP_ENABLE_HID_HOST || CONFIG_APP_USB_HID_HOST))))
+#include "bridge_profile.h"
+#endif
 #if !CONFIG_APP_GAMEPAD_SELFTEST && \
     (CONFIG_APP_USB_PAD || \
      (CONFIG_APP_ENABLE_GAMEPAD && (CONFIG_APP_ENABLE_HID_HOST || CONFIG_APP_USB_HID_HOST)))
@@ -115,7 +124,7 @@ static void log_boot_banner(void)
  * state is invisible and the question "what rate are we actually running at" cannot be
  * answered from a log.
  */
-#if CONFIG_APP_ENABLE_HID_HOST || CONFIG_APP_ENABLE_GAMEPAD
+#if CONFIG_APP_ENABLE_HID_HOST || CONFIG_APP_ENABLE_GAMEPAD || CONFIG_APP_BLE_CONFIG
 static void log_link_intervals(void)
 {
     char line[160];
@@ -141,7 +150,7 @@ static void log_link_intervals(void)
         ESP_LOGI(TAG, "  links: %s", line);
     }
 }
-#endif /* a BLE role is present */
+#endif /* a BLE role or config service is present */
 
 void app_main(void)
 {
@@ -159,7 +168,7 @@ void app_main(void)
      * The order is forced by ble_hs_cfg being global and esp_hidh_init() overwriting it.
      * ble_stack_start() restores our callbacks at the very end (AGENTS.md 4.2).
      */
-#if CONFIG_APP_ENABLE_HID_HOST || CONFIG_APP_ENABLE_GAMEPAD || CONFIG_APP_ROLE_FAKE_KEYBOARD
+#if CONFIG_APP_ENABLE_HID_HOST || CONFIG_APP_ENABLE_GAMEPAD || CONFIG_APP_ROLE_FAKE_KEYBOARD || CONFIG_APP_BLE_CONFIG
     ESP_ERROR_CHECK(ble_stack_init());
 #endif
 
@@ -182,6 +191,13 @@ void app_main(void)
     ESP_ERROR_CHECK(ble_gamepad_start());
 #endif
 
+#if CONFIG_APP_BLE_CONFIG || \
+    (!CONFIG_APP_GAMEPAD_SELFTEST && \
+     (CONFIG_APP_USB_PAD || \
+      (CONFIG_APP_ENABLE_GAMEPAD && (CONFIG_APP_ENABLE_HID_HOST || CONFIG_APP_USB_HID_HOST))))
+    ESP_ERROR_CHECK(bridge_profiles_init());
+#endif
+
 /*
  * The glue between input and pad. The condition must MIRROR the one in main/CMakeLists.txt
  * that decides whether input_mapper.c is compiled at all - and until this was measured on
@@ -201,6 +217,13 @@ void app_main(void)
     ESP_LOGW(TAG, "pad selftest enabled - input mapping is INACTIVE");
 #endif
 
+#if CONFIG_APP_BLE_CONFIG
+    /* The mapper initializes the runtime profile store. Register the config service only
+     * afterwards so its first read always sees a valid profile snapshot. Advertising starts
+     * from the service task after ble_stack_start() synchronizes the NimBLE host. */
+    ESP_ERROR_CHECK(ble_config_start());
+#endif
+
 #if !CONFIG_APP_LINK_DISABLED
     /*
      * Split bridge. Started before the stack because it is pure UART - it does not touch
@@ -210,7 +233,7 @@ void app_main(void)
     ESP_ERROR_CHECK(chip_link_start());
 #endif
 
-#if CONFIG_APP_ENABLE_HID_HOST || CONFIG_APP_ENABLE_GAMEPAD || CONFIG_APP_ROLE_FAKE_KEYBOARD
+#if CONFIG_APP_ENABLE_HID_HOST || CONFIG_APP_ENABLE_GAMEPAD || CONFIG_APP_ROLE_FAKE_KEYBOARD || CONFIG_APP_BLE_CONFIG
     ESP_ERROR_CHECK(ble_stack_start());
 #endif
 
