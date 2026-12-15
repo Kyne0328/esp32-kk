@@ -16,6 +16,8 @@
 #define HID_GLOBAL_REPORT_SIZE 7
 #define HID_GLOBAL_REPORT_ID   8
 #define HID_GLOBAL_REPORT_COUNT 9
+#define HID_GLOBAL_PUSH         10
+#define HID_GLOBAL_POP          11
 
 #define HID_LOCAL_USAGE     0
 #define HID_LOCAL_USAGE_MIN 1
@@ -136,6 +138,8 @@ bool hid_report_layout_parse(const uint8_t *desc, size_t len, hid_report_layout_
     memset(out, 0, sizeof(*out));
 
     globals_t g = {0};
+    globals_t global_stack[4];
+    uint8_t global_depth = 0;
     locals_t l = {0};
     uint16_t bit_offsets[256] = {0};
 
@@ -169,6 +173,16 @@ bool hid_report_layout_parse(const uint8_t *desc, size_t len, hid_report_layout_
             case HID_GLOBAL_REPORT_SIZE: g.report_size = (uint8_t)u; break;
             case HID_GLOBAL_REPORT_ID: g.report_id = (uint8_t)u; break;
             case HID_GLOBAL_REPORT_COUNT: g.report_count = (uint8_t)u; break;
+            case HID_GLOBAL_PUSH:
+                if (global_depth < (uint8_t)(sizeof(global_stack) / sizeof(global_stack[0]))) {
+                    global_stack[global_depth++] = g;
+                }
+                break;
+            case HID_GLOBAL_POP:
+                if (global_depth > 0) {
+                    g = global_stack[--global_depth];
+                }
+                break;
             default: break;
             }
             continue;
@@ -352,9 +366,13 @@ bool hid_report_decode_mouse(const hid_report_layout_t *layout, const uint8_t *r
         if (!report_matches(m->report_id, report, len, &base)) continue;
 
         uint8_t b = 0;
+        bool has_button_field = false;
         for (uint8_t n = 0; n < HID_PARSED_MAX_BUTTONS; n++) {
-            if (m->buttons[n].valid && read_field(report, len, &m->buttons[n], base)) {
-                b |= (uint8_t)(1u << n);
+            if (m->buttons[n].valid) {
+                has_button_field = true;
+                if (read_field(report, len, &m->buttons[n], base)) {
+                    b |= (uint8_t)(1u << n);
+                }
             }
         }
 
@@ -362,7 +380,7 @@ bool hid_report_decode_mouse(const hid_report_layout_t *layout, const uint8_t *r
         *dx = read_field(report, len, &m->x, base);
         *dy = read_field(report, len, &m->y, base);
         *wheel = read_field(report, len, &m->wheel, base);
-        return m->x.valid || m->y.valid || m->wheel.valid || b != 0;
+        return m->x.valid || m->y.valid || m->wheel.valid || has_button_field;
     }
     return false;
 }
