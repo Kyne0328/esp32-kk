@@ -4,6 +4,10 @@ on:
   push:
     tags:
       - "v*"
+    branches:
+      - main
+    paths:
+      - ".github/RELEASE_VERSION"
 
 permissions:
   contents: write
@@ -137,7 +141,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: config-app-windows
-          path: dist/KBM-XInput-Control-Windows.zip
+          path: |
+            dist/KBM-XInput-Control-Windows.zip
+            dist/app/KBM-XInput-Control.exe
           if-no-files-found: error
 
   publish:
@@ -149,12 +155,30 @@ jobs:
           path: release
           merge-multiple: true
 
+      - uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            tag="$(tr -d '[:space:]' < .github/RELEASE_VERSION)"
+          fi
+          [[ "$tag" == v* ]] || {
+            echo "Release version must start with v: $tag" >&2
+            exit 2
+          }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
       - name: Generate checksums
         shell: bash
         run: |
           set -euo pipefail
           cd release
-          sha256sum *.zip > SHA256SUMS.txt
+          sha256sum *.zip *.exe > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Write release notes
@@ -201,9 +225,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh release create "${GITHUB_REF_NAME}" \
+          tag="${{ steps.release.outputs.tag }}"
+          if gh release view "$tag" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "Release $tag already exists; refusing to overwrite it." >&2
+            exit 1
+          fi
+          gh release create "$tag" \
             release/*.zip \
+            release/*.exe \
             release/SHA256SUMS.txt \
             --repo "${GITHUB_REPOSITORY}" \
-            --title "ESP32 KBM XInput Bridge ${GITHUB_REF_NAME}" \
+            --target "${GITHUB_SHA}" \
+            --title "ESP32 KBM XInput Bridge $tag" \
             --notes-file release/RELEASE-NOTES.md
