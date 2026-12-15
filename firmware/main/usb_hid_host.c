@@ -1,4 +1,4 @@
-/* USB host for a keyboard and a mouse - see usb_hid_host.h. */
+/* USB host for keyboard and mouse, including descriptor-driven report-mode devices. */
 
 #include "usb_hid_host.h"
 
@@ -10,10 +10,10 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
-
 #include "usb/hid_host.h"
 #include "usb/usb_host.h"
 
+#include "hid_report_parser.h"
 #include "input_state.h"
 #if CONFIG_APP_LINK_SENDER
 #include "chip_link.h"
@@ -21,48 +21,24 @@
 
 static const char *TAG = "usb_host";
 
-/*
- * How many HID INTERFACES can be tracked at once - interfaces, not devices. The distinction
- * matters: a 2.4 GHz receiver dongle typically exposes three or four HID interfaces on its own
- * (boot keyboard, boot mouse, consumer control, plus a vendor one), so two dongles can easily
- * present six to eight. Four was enough for a plain keyboard and a plain mouse and nothing
- * more.
- *
- * Overflowing this array is not fatal - the interface is opened and started before it is
- * recorded, and the report callback dispatches on params.proto rather than on this table, so
- * input keeps flowing. What breaks is the bookkeeping: count_proto() under-counts, and a
- * disconnect can then declare a class gone while another interface of it is still alive,
- * which zeroes that class's state. Cheap to avoid, so avoid it.
- */
 #define USB_HID_MAX_IFACES 8
 
 typedef struct {
     hid_host_device_handle_t handle;
-    uint8_t proto; /* HID_PROTOCOL_KEYBOARD / HID_PROTOCOL_MOUSE */
+    uint8_t proto;
     uint8_t modifiers;
     uint8_t keys[HID_KEYS_MAX];
     uint8_t mouse_buttons;
+    bool has_keyboard;
+    bool has_mouse;
+    bool use_generic;
+    bool parsed_layout;
     bool in_use;
+    hid_report_layout_t layout;
 } iface_t;
 
 static iface_t s_ifaces[USB_HID_MAX_IFACES];
 static int s_open_count;
-
-static int count_proto(uint8_t proto)
-{
-    int n = 0;
-    for (int i = 0; i < USB_HID_MAX_IFACES; i++) {
-        if (s_ifaces[i].in_use && s_ifaces[i].proto == proto) {
-            n++;
-        }
-    }
-    return n;
-}
-
-int usb_hid_host_device_count(void)
-{
-    return s_open_count;
-}
 
 static iface_t *find_iface(hid_host_device_handle_t handle)
 {
@@ -74,12 +50,56 @@ static iface_t *find_iface(hid_host_device_handle_t handle)
     return NULL;
 }
 
+static iface_t *alloc_iface(hid_host_device_handle_t handle, uint8_t proto)
+{
+    for (int i = 0; i < USB_HID_MAX_IFACES; i++) {
+        if (!s_ifaces[i].in_use) {
+            memset(&s_ifaces[i], 0, sizeof(s_ifaces[i]));
+            s_ifaces[i].in_use = true;
+            s_ifaces[i].handle = handle;
+            s_ifaces[i].proto = proto;
+            s_open_count++;
+            return &s_ifaces[i];
+        }
+    }
+    return NULL;
+}
+
+static void free_iface(iface_t *iface)
+{
+    if (iface && iface->in_use) {
+        memset(iface, 0, sizeof(*iface));
+        s_open_count--;
+    }
+}
+
+static int count_keyboard_ifaces(void)
+{
+    int n = 0;
+    for (int i = 0; i < USB_HID_MAX_IFACES; i++) {
+        n += s_ifaces[i].in_use && s_ifaces[i].has_keyboard;
+    }
+    return n;
+}
+
+static int count_mouse_ifaces(void)
+{
+    int n = 0;
+    for (int i = 0; i < USB_HID_MAX_IFACES; i++) {
+        n += s_ifaces[i].in_use && s_ifaces[i].has_mouse;
+    }
+    return n;
+}
+
+int usb_hid_host_device_count(void)
+{
+    return s_open_count;
+}
+
 static bool key_already_present(const uint8_t keys[HID_KEYS_MAX], uint8_t key)
 {
     for (int i = 0; i < HID_KEYS_MAX; i++) {
-        if (keys[i] == key) {
-            return true;
-        }
+        if (keys[i] == key) return true;
     }
     return false;
 }
@@ -92,18 +112,12 @@ static void publish_keyboard_aggregate(void)
 
     for (int i = 0; i < USB_HID_MAX_IFACES; i++) {
         const iface_t *it = &s_ifaces[i];
-        if (!it->in_use || it->proto != HID_PROTOCOL_KEYBOARD) {
-            continue;
-        }
+        if (!it->in_use || !it->has_keyboard) continue;
         modifiers |= it->modifiers;
         for (int k = 0; k < HID_KEYS_MAX; k++) {
             const uint8_t key = it->keys[k];
-            if (!key || key_already_present(keys, key)) {
-                continue;
-            }
-            if (next < HID_KEYS_MAX) {
-                keys[next++] = key;
-            }
+            if (!key || key_already_present(keys, key)) continue;
+            if (next < HID_KEYS_MAX) keys[next++] = key;
         }
     }
 
@@ -117,21 +131,68 @@ static uint8_t aggregate_mouse_buttons(void)
 {
     uint8_t buttons = 0;
     for (int i = 0; i < USB_HID_MAX_IFACES; i++) {
-        const iface_t *it = &s_ifaces[i];
-        if (it->in_use && it->proto == HID_PROTOCOL_MOUSE) {
-            buttons |= it->mouse_buttons;
+        if (s_ifaces[i].in_use && s_ifaces[i].has_mouse) {
+            buttons |= s_ifaces[i].mouse_buttons;
         }
     }
     return buttons;
 }
 
-/* ------------------------------------------------------------------ decoding */
-
-static void handle_keyboard(hid_host_device_handle_t dev, const uint8_t *data, size_t len)
+#if CONFIG_APP_USB_PASSTHROUGH && CONFIG_APP_LINK_SENDER
+static bool hotkey_fired_state(uint8_t mods, const uint8_t keys[HID_KEYS_MAX])
 {
-    if (len < 8) {
-        return;
+    const bool ctrl = (mods & 0x11) != 0;
+    const bool alt = (mods & 0x44) != 0;
+    bool key_down = false;
+    for (int i = 0; i < HID_KEYS_MAX; i++) {
+        key_down |= keys[i] == CONFIG_APP_PASSTHROUGH_KEYCODE;
     }
+
+    const bool combo = ctrl && alt && key_down;
+    static bool was_down;
+    const bool fired = combo && !was_down;
+    was_down = combo;
+    return fired;
+}
+
+static bool service_hotkey(iface_t *iface, uint8_t mods, uint8_t keys[HID_KEYS_MAX])
+{
+    if (!hotkey_fired_state(mods, keys)) return false;
+
+    const bool pt = !chip_link_mode_is_passthrough();
+    chip_link_set_mode(pt);
+    ESP_LOGI(TAG, "hotkey: pad chip -> %s",
+             pt ? "PASSTHROUGH (keyboard + mouse)" : "GAMEPAD");
+
+    /* Consume the combination from the logical keyboard state. */
+    iface->modifiers = 0;
+    memset(iface->keys, 0, sizeof(iface->keys));
+    publish_keyboard_aggregate();
+    return true;
+}
+#else
+static bool service_hotkey(iface_t *iface, uint8_t mods, uint8_t keys[HID_KEYS_MAX])
+{
+    (void)iface;
+    (void)mods;
+    (void)keys;
+    return false;
+}
+#endif
+
+static void publish_keyboard_report(iface_t *iface, uint8_t modifiers,
+                                    uint8_t keys[HID_KEYS_MAX])
+{
+    if (!iface) return;
+    if (service_hotkey(iface, modifiers, keys)) return;
+    iface->modifiers = modifiers;
+    memcpy(iface->keys, keys, HID_KEYS_MAX);
+    publish_keyboard_aggregate();
+}
+
+static void handle_boot_keyboard(iface_t *iface, const uint8_t *data, size_t len)
+{
+    if (!iface || len < 8) return;
 
     uint8_t keys[HID_KEYS_MAX];
     bool any_real = false;
@@ -145,172 +206,142 @@ static void handle_keyboard(hid_host_device_handle_t dev, const uint8_t *data, s
         keys[i] = k;
         any_real |= k != 0;
     }
-    if (!any_real && data[0] == 0 && was_rollover) {
-        return;
-    }
+    if (!any_real && data[0] == 0 && was_rollover) return;
+    publish_keyboard_report(iface, data[0], keys);
+}
 
-    iface_t *iface = find_iface(dev);
-    if (!iface) {
-        /* Defensive fallback for an unexpectedly untracked interface. */
-        input_state_set_keyboard(data[0], keys);
+static void publish_mouse_report(iface_t *iface, uint8_t buttons, int32_t dx, int32_t dy,
+                                 int32_t wheel)
+{
+    if (!iface) return;
+    iface->mouse_buttons = buttons;
+    const uint8_t aggregate = aggregate_mouse_buttons();
+    input_state_accum_mouse(aggregate, dx, dy, wheel);
 #if CONFIG_APP_LINK_SENDER
-        chip_link_send_keyboard(data[0], keys);
+    chip_link_send_mouse(aggregate, dx, dy, wheel);
 #endif
-        return;
-    }
-
-    iface->modifiers = data[0];
-    memcpy(iface->keys, keys, sizeof(iface->keys));
-    publish_keyboard_aggregate();
 }
 
-#if CONFIG_APP_USB_PASSTHROUGH && CONFIG_APP_LINK_SENDER
-/*
- * Passthrough hotkey: Ctrl+Alt+<APP_PASSTHROUGH_KEYCODE>, either side of the keyboard.
- *
- * Returns true when the combination fired, and the caller then DROPS the report instead of
- * forwarding it. That matters: without it the chosen key would also reach the PC, and in
- * passthrough mode that means a stray character in whatever has focus.
- *
- * Edge-triggered on the key going down. A held combination must not toggle repeatedly - the
- * keyboard sends the same report over and over while a key is held, and a toggle per report
- * would flip identity dozens of times a second and re-enumerate USB each time.
- */
-static bool hotkey_fired(const uint8_t *data)
+static void handle_boot_mouse(iface_t *iface, const uint8_t *data, size_t len)
 {
-    const uint8_t mods = data[0];
-    const bool ctrl = (mods & 0x11) != 0; /* LCtrl | RCtrl */
-    const bool alt = (mods & 0x44) != 0;  /* LAlt  | RAlt  */
-
-    bool key_down = false;
-    for (int i = 0; i < HID_KEYS_MAX; i++) {
-        if (data[2 + i] == CONFIG_APP_PASSTHROUGH_KEYCODE) {
-            key_down = true;
-            break;
-        }
-    }
-
-    const bool combo = ctrl && alt && key_down;
-
-    static bool was_down;
-    const bool fired = combo && !was_down;
-    was_down = combo;
-    return fired;
-}
-#endif /* passthrough hotkey */
-
-static void handle_mouse(hid_host_device_handle_t dev, const uint8_t *data, size_t len)
-{
-    if (len < 3) {
-        return;
-    }
+    if (!iface || len < 3) return;
 
     int32_t dx, dy, wheel = 0;
     if (len >= 5 && len != 4) {
         dx = (int16_t)((uint16_t)data[1] | ((uint16_t)data[2] << 8));
         dy = (int16_t)((uint16_t)data[3] | ((uint16_t)data[4] << 8));
-        if (len >= 6) {
-            wheel = (int8_t)data[5];
-        }
+        if (len >= 6) wheel = (int8_t)data[5];
     } else {
         dx = (int8_t)data[1];
         dy = (int8_t)data[2];
-        if (len >= 4) {
-            wheel = (int8_t)data[3];
+        if (len >= 4) wheel = (int8_t)data[3];
+    }
+    publish_mouse_report(iface, data[0], dx, dy, wheel);
+}
+
+static bool handle_generic_report(iface_t *iface, const uint8_t *data, size_t len)
+{
+    if (!iface || !iface->parsed_layout) return false;
+    bool decoded = false;
+
+    if (iface->has_keyboard) {
+        uint8_t modifiers = 0;
+        uint8_t keys[HID_KEYS_MAX] = {0};
+        if (hid_report_decode_keyboard(&iface->layout, data, len, &modifiers, keys)) {
+            publish_keyboard_report(iface, modifiers, keys);
+            decoded = true;
         }
     }
 
-    iface_t *iface = find_iface(dev);
-    uint8_t buttons = data[0];
-    if (iface) {
-        iface->mouse_buttons = data[0];
-        buttons = aggregate_mouse_buttons();
+    if (iface->has_mouse) {
+        uint8_t buttons = 0;
+        int32_t dx = 0, dy = 0, wheel = 0;
+        if (hid_report_decode_mouse(&iface->layout, data, len, &buttons, &dx, &dy, &wheel)) {
+            publish_mouse_report(iface, buttons, dx, dy, wheel);
+            decoded = true;
+        }
     }
+    return decoded;
+}
 
-    input_state_accum_mouse(buttons, dx, dy, wheel);
+static void refresh_presence(void)
+{
+    const bool keyboard = count_keyboard_ifaces() > 0;
+    const bool mouse = count_mouse_ifaces() > 0;
+    input_state_set_keyboard_present(keyboard);
+    input_state_set_mouse_present(mouse);
 #if CONFIG_APP_LINK_SENDER
-    chip_link_send_mouse(buttons, dx, dy, wheel);
+    chip_link_set_presence(mouse, keyboard);
 #endif
 }
 
 /* ------------------------------------------------------------------- callbacks */
 
 static void iface_event_cb(hid_host_device_handle_t dev, const hid_host_interface_event_t event,
-                          void *arg)
+                           void *arg)
 {
     (void)arg;
     hid_host_dev_params_t params;
-    if (hid_host_device_get_params(dev, &params) != ESP_OK) {
-        return;
-    }
+    if (hid_host_device_get_params(dev, &params) != ESP_OK) return;
+
+    iface_t *iface = find_iface(dev);
 
     switch (event) {
     case HID_HOST_INTERFACE_EVENT_INPUT_REPORT: {
-        uint8_t data[64];
+        if (!iface) return;
+        uint8_t data[128];
         size_t len = 0;
         if (hid_host_device_get_raw_input_report_data(dev, data, sizeof(data), &len) != ESP_OK) {
             return;
         }
-        if (params.proto == HID_PROTOCOL_KEYBOARD) {
-#if CONFIG_APP_USB_PASSTHROUGH && CONFIG_APP_LINK_SENDER
-            if (len >= 8 && hotkey_fired(data)) {
-                const bool pt = !chip_link_mode_is_passthrough();
-                chip_link_set_mode(pt);
-                ESP_LOGI(TAG, "hotkey: pad chip -> %s",
-                         pt ? "PASSTHROUGH (keyboard + mouse)" : "GAMEPAD");
-                break; /* consumed - the combination itself must not reach the PC */
-            }
-#endif
-            handle_keyboard(dev, data, len);
+
+        bool decoded = false;
+        if (iface->use_generic) {
+            decoded = handle_generic_report(iface, data, len);
+        } else if (params.proto == HID_PROTOCOL_KEYBOARD) {
+            handle_boot_keyboard(iface, data, len);
+            decoded = true;
         } else if (params.proto == HID_PROTOCOL_MOUSE) {
-            handle_mouse(dev, data, len);
+            handle_boot_mouse(iface, data, len);
+            decoded = true;
+        } else {
+            decoded = handle_generic_report(iface, data, len);
         }
 
-        /* One line per second at most, so a moving mouse cannot flood the console. */
         static int64_t last_log_us;
-        int64_t now = esp_timer_get_time();
+        const int64_t now = esp_timer_get_time();
         if (now - last_log_us > 1000000) {
             last_log_us = now;
             ESP_LOGI(TAG, "%s report len=%u [%02x %02x %02x %02x]",
-                     params.proto == HID_PROTOCOL_KEYBOARD ? "KBD" : "MOU", (unsigned)len,
-                     len > 0 ? data[0] : 0, len > 1 ? data[1] : 0, len > 2 ? data[2] : 0,
-                     len > 3 ? data[3] : 0);
+                     decoded ? (iface->use_generic ? "HID*" :
+                         (params.proto == HID_PROTOCOL_KEYBOARD ? "KBD" : "MOU")) : "HID?",
+                     (unsigned)len, len > 0 ? data[0] : 0, len > 1 ? data[1] : 0,
+                     len > 2 ? data[2] : 0, len > 3 ? data[3] : 0);
         }
         break;
     }
 
-    case HID_HOST_INTERFACE_EVENT_DISCONNECTED:
-        ESP_LOGW(TAG, "%s disconnected (addr %u iface %u)",
-                 params.proto == HID_PROTOCOL_KEYBOARD ? "keyboard" : "mouse", params.addr,
-                 params.iface_num);
-        for (int i = 0; i < USB_HID_MAX_IFACES; i++) {
-            if (s_ifaces[i].in_use && s_ifaces[i].handle == dev) {
-                s_ifaces[i].in_use = false;
-                s_open_count--;
-                break;
-            }
+    case HID_HOST_INTERFACE_EVENT_DISCONNECTED: {
+        const bool had_keyboard = iface && iface->has_keyboard;
+        const bool had_mouse = iface && iface->has_mouse;
+        ESP_LOGW(TAG, "HID disconnected (addr %u iface %u keyboard=%d mouse=%d)",
+                 params.addr, params.iface_num, had_keyboard, had_mouse);
+        free_iface(iface);
+
+        if (had_keyboard) {
+            if (count_keyboard_ifaces() == 0) input_state_set_keyboard_present(false);
+            else publish_keyboard_aggregate();
         }
-        /* Only clear the class when the LAST interface of that class went away - a combo
-         * device or a second keyboard must not release the other one's keys. */
-        if (params.proto == HID_PROTOCOL_KEYBOARD) {
-            if (count_proto(HID_PROTOCOL_KEYBOARD) == 0) {
-                input_state_set_keyboard_present(false);
-            } else {
-                publish_keyboard_aggregate();
-            }
-        } else if (params.proto == HID_PROTOCOL_MOUSE) {
-            if (count_proto(HID_PROTOCOL_MOUSE) == 0) {
-                input_state_set_mouse_present(false);
-            } else {
-                input_state_accum_mouse(aggregate_mouse_buttons(), 0, 0, 0);
-            }
+        if (had_mouse) {
+            if (count_mouse_ifaces() == 0) input_state_set_mouse_present(false);
+            else input_state_accum_mouse(aggregate_mouse_buttons(), 0, 0, 0);
         }
 #if CONFIG_APP_LINK_SENDER
-        chip_link_set_presence(count_proto(HID_PROTOCOL_MOUSE) > 0,
-                               count_proto(HID_PROTOCOL_KEYBOARD) > 0);
+        chip_link_set_presence(count_mouse_ifaces() > 0, count_keyboard_ifaces() > 0);
 #endif
         hid_host_device_close(dev);
         break;
+    }
 
     case HID_HOST_INTERFACE_EVENT_TRANSFER_ERROR:
         ESP_LOGW(TAG, "transfer error on addr %u iface %u", params.addr, params.iface_num);
@@ -322,17 +353,13 @@ static void iface_event_cb(hid_host_device_handle_t dev, const hid_host_interfac
 }
 
 static void driver_event_cb(hid_host_device_handle_t dev, const hid_host_driver_event_t event,
-                           void *arg)
+                            void *arg)
 {
     (void)arg;
-    if (event != HID_HOST_DRIVER_EVENT_CONNECTED) {
-        return;
-    }
+    if (event != HID_HOST_DRIVER_EVENT_CONNECTED) return;
 
     hid_host_dev_params_t params;
-    if (hid_host_device_get_params(dev, &params) != ESP_OK) {
-        return;
-    }
+    if (hid_host_device_get_params(dev, &params) != ESP_OK) return;
 
     ESP_LOGI(TAG, "HID connected: addr %u iface %u sub_class %u proto %u", params.addr,
              params.iface_num, params.sub_class, params.proto);
@@ -347,59 +374,55 @@ static void driver_event_cb(hid_host_device_handle_t dev, const hid_host_driver_
         return;
     }
 
-    /*
-     * Ask for the boot protocol explicitly. Interfaces that advertise the boot subclass
-     * usually start there anyway, but a device left in report mode by a previous host would
-     * otherwise hand us a layout we have not parsed. This request is allowed to fail: a
-     * device with no boot protocol at all still delivers reports, and the decoder above
-     * branches on length.
-     */
+    iface_t *iface = alloc_iface(dev, params.proto);
+    if (!iface) {
+        ESP_LOGW(TAG, "interface table full (%d) - closing addr %u iface %u",
+                 USB_HID_MAX_IFACES, params.addr, params.iface_num);
+        hid_host_device_close(dev);
+        return;
+    }
+
+    iface->has_keyboard = params.proto == HID_PROTOCOL_KEYBOARD;
+    iface->has_mouse = params.proto == HID_PROTOCOL_MOUSE;
+
+    size_t desc_len = 0;
+    uint8_t *report_desc = hid_host_get_report_descriptor(dev, &desc_len);
+    if (report_desc && desc_len &&
+        hid_report_layout_parse(report_desc, desc_len, &iface->layout)) {
+        iface->parsed_layout = true;
+        iface->has_keyboard |= iface->layout.keyboard_count > 0;
+        iface->has_mouse |= iface->layout.mouse_count > 0;
+        ESP_LOGI(TAG, "  parsed report descriptor: %u B, keyboard reports=%u mouse reports=%u",
+                 (unsigned)desc_len, iface->layout.keyboard_count, iface->layout.mouse_count);
+    }
+
+    if (!iface->has_keyboard && !iface->has_mouse) {
+        ESP_LOGI(TAG, "  interface has no keyboard/mouse inputs - ignoring");
+        free_iface(iface);
+        hid_host_device_close(dev);
+        return;
+    }
+
+    iface->use_generic = params.sub_class != HID_SUBCLASS_BOOT_INTERFACE;
     if (params.sub_class == HID_SUBCLASS_BOOT_INTERFACE) {
         err = hid_class_request_set_protocol(dev, HID_REPORT_PROTOCOL_BOOT);
         if (err != ESP_OK) {
-            ESP_LOGW(TAG, "SET_PROTOCOL(boot) failed: %s - carrying on", esp_err_to_name(err));
+            iface->use_generic = iface->parsed_layout;
+            ESP_LOGW(TAG, "SET_PROTOCOL(boot) failed: %s - %s",
+                     esp_err_to_name(err),
+                     iface->use_generic ? "using report descriptor" : "boot fallback remains");
         }
     }
 
     err = hid_host_device_start(dev);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "hid_host_device_start failed: %s", esp_err_to_name(err));
+        free_iface(iface);
         hid_host_device_close(dev);
         return;
     }
 
-    bool tracked = false;
-    for (int i = 0; i < USB_HID_MAX_IFACES; i++) {
-        if (!s_ifaces[i].in_use) {
-            s_ifaces[i].in_use = true;
-            s_ifaces[i].handle = dev;
-            s_ifaces[i].proto = params.proto;
-            s_ifaces[i].modifiers = 0;
-            memset(s_ifaces[i].keys, 0, sizeof(s_ifaces[i].keys));
-            s_ifaces[i].mouse_buttons = 0;
-            s_open_count++;
-            tracked = true;
-            break;
-        }
-    }
-    if (!tracked) {
-        /* Reports from this interface will still arrive - see the comment on
-         * USB_HID_MAX_IFACES - but its class bookkeeping is now wrong. Say so, because the
-         * symptom (a class going dead when an unrelated interface disconnects) looks like
-         * anything but a full table. */
-        ESP_LOGW(TAG, "interface table full (%d) - addr %u iface %u not tracked",
-                 USB_HID_MAX_IFACES, params.addr, params.iface_num);
-    }
-
-    if (params.proto == HID_PROTOCOL_KEYBOARD) {
-        input_state_set_keyboard_present(true);
-    } else if (params.proto == HID_PROTOCOL_MOUSE) {
-        input_state_set_mouse_present(true);
-    }
-#if CONFIG_APP_LINK_SENDER
-    chip_link_set_presence(count_proto(HID_PROTOCOL_MOUSE) > 0,
-                           count_proto(HID_PROTOCOL_KEYBOARD) > 0);
-#endif
+    refresh_presence();
 }
 
 /* ------------------------------------------------------------------------ start */
@@ -408,11 +431,6 @@ static void usb_events_task(void *arg)
 {
     (void)arg;
     while (true) {
-        /*
-         * usb_host_lib_handle_events() must be pumped by somebody. The HID driver creates its
-         * own task for HID events, but the library's own event loop is ours to run - without
-         * it devices never finish enumerating.
-         */
         uint32_t flags = 0;
         usb_host_lib_handle_events(portMAX_DELAY, &flags);
         if (flags & USB_HOST_LIB_EVENT_FLAGS_NO_CLIENTS) {
@@ -451,7 +469,7 @@ esp_err_t usb_hid_host_start(void)
         return err;
     }
 
-    ESP_LOGI(TAG, "USB host up, waiting for a keyboard and a mouse");
+    ESP_LOGI(TAG, "USB host up, waiting for keyboard/mouse HID interfaces");
 #if CONFIG_USB_HOST_HUBS_SUPPORTED
     ESP_LOGI(TAG, "  external hubs: supported%s",
              CONFIG_USB_HOST_HUB_MULTI_LEVEL ? " (multi-level)" : " (single)");
