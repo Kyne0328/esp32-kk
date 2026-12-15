@@ -1,0 +1,109 @@
+# Input Profiles, Tuning, and Calibration
+
+The mapper is shared by the BLE and USB transports. Input shaping is based on elapsed time,
+so a profile is intended to feel approximately the same at 100 Hz and 1 kHz.
+
+## Default profiles
+
+| Profile | WASD | Mouse EMA | Curve | ADS |
+|---|---|---:|---:|---:|
+| Raw | instant | 0 ms | linear | 100% |
+| FPS | smoothstep, 20 ms attack / 10 ms release | 50 ms | 30% | 65% |
+| Precision | smoothstep, 25 ms attack / 10 ms release | 80 ms | 55% | 55% |
+
+The compiled FPS values come from menuconfig. Precision is deliberately derived as a slightly
+softer variant. Ctrl+Alt+P cycles profiles; only the selected profile index is stored in NVS.
+Rebuilding with changed menuconfig values therefore takes effect on the next boot.
+
+## WASD
+
+The target vector is calculated first. Opposite keys cancel. Diagonals are normalized to the
+same circular magnitude as cardinal movement. If smoothing is enabled, each axis moves from its
+actual current output toward the new target with smoothstep:
+
+    f(t) = 3t^2 - 2t^3
+
+The default FPS timings are:
+
+- attack: 20 ms
+- release: 10 ms
+- Left Alt walk magnitude: 45%
+
+A direction change in the middle of a transition starts from the current value rather than
+restarting at zero.
+
+## Mouse/right stick
+
+The processing order is:
+
+    accumulated HID deltas
+      -> time-based EMA
+      -> sensitivity scaling
+      -> circular clamp
+      -> radial response curve
+      -> ADS multiplier
+      -> right stick
+
+APP_MOUSE_SCALE_DIV remains the main sensitivity control. The new FPS profile parameters are:
+
+- APP_MOUSE_SMOOTHING_MS
+- APP_MOUSE_CURVE_STRENGTH
+- APP_MOUSE_ADS_PERCENT
+- APP_MOUSE_ADS_BLEND_MS
+
+Curve strength 0 is linear. 100 is a quadratic soft-center response. Intermediate values blend
+the two radially, so diagonal direction is preserved.
+
+## Button mappings
+
+Menuconfig exposes the target gamepad button (0 disables, 1-12 enables) for:
+
+- Mouse 1, 2, 3, 4, 5
+- Space
+- Left Shift
+- Left Ctrl
+- E, Q, R, F, Tab, Esc
+
+Wheel up/down can optionally emit a timed gamepad-button pulse. A pulse is held for
+APP_WHEEL_PULSE_MS rather than one mapper tick, so it remains visible across USB/BLE scheduling.
+
+## Calibration
+
+Enable CONFIG_APP_DEBUG_INPUT_TELEMETRY=y.
+
+The mapper then emits one CAL line every 100 ms containing raw mouse deltas, EMA values, final
+left/right stick positions, ADS percentage, saturation state, and active profile.
+
+Live monitor output can be summarized with:
+
+    idf.py monitor | python3 scripts/calibrate_input.py
+
+or save the monitor output and run:
+
+    python3 scripts/calibrate_input.py monitor.log
+
+Useful interpretation:
+
+- high saturation percentage: raise APP_MOUSE_SCALE_DIV or soften the curve;
+- right stick never approaches 127 during fast movement: reduce APP_MOUSE_SCALE_DIV;
+- slow aiming feels stepped: increase EMA modestly or increase soft-center curve strength;
+- fast turns feel delayed: reduce EMA before changing sensitivity.
+
+Disable telemetry for normal play.
+
+## USB HID compatibility
+
+USB boot keyboards and mice continue to use the existing simple decoder. Report-mode interfaces
+are additionally parsed from the HID report descriptor for standard keyboard arrays/modifiers,
+up to eight mouse buttons, X/Y axes, wheel, and Report IDs.
+
+The parser intentionally does not claim universal support for vendor-defined gaming reports.
+Unsupported consumer/vendor-only interfaces are ignored rather than treated as a keyboard or
+mouse. Add a captured descriptor and a regression test before extending the parser for a new
+layout.
+
+## Inter-chip link compatibility
+
+The UART wire format now contains an 8-bit sequence number and periodically refreshes absolute
+keyboard and mouse-button state. Both chips in a split bridge must therefore run firmware from
+this repository/version together; do not mix one new-link image with an old-link image.
