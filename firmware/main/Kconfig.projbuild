@@ -368,7 +368,7 @@ menu "HID bridge (application configuration)"
             continuously. It is a measuring instrument, not a feature.
 
     menu "Input shaping and mappings"
-        depends on (APP_ENABLE_GAMEPAD || APP_USB_PAD) && (APP_ENABLE_HID_HOST || APP_USB_HID_HOST)
+        depends on APP_USB_PAD || (APP_ENABLE_GAMEPAD && (APP_ENABLE_HID_HOST || APP_USB_HID_HOST))
 
         config APP_WASD_ATTACK_MS
             int "FPS profile: WASD attack time [ms]"
@@ -499,7 +499,7 @@ menu "HID bridge (application configuration)"
 
     config APP_MOUSE_SCALE_DIV
         int "Mapping: mouse sensitivity divisor"
-        depends on (APP_ENABLE_GAMEPAD || APP_USB_PAD) && (APP_ENABLE_HID_HOST || APP_USB_HID_HOST)
+        depends on APP_USB_PAD || (APP_ENABLE_GAMEPAD && (APP_ENABLE_HID_HOST || APP_USB_HID_HOST))
         range 1 512
         default 24
         help
