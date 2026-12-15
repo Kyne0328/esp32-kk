@@ -1,0 +1,51 @@
+name: Config App
+
+on:
+  push:
+    paths:
+      - "config-app/**"
+      - "firmware/main/ble_config.*"
+      - "firmware/main/bridge_profile.*"
+      - "firmware/main/input_mapper.c"
+      - ".github/workflows/config-app.yml"
+  pull_request:
+    paths:
+      - "config-app/**"
+      - "firmware/main/ble_config.*"
+      - "firmware/main/bridge_profile.*"
+      - "firmware/main/input_mapper.c"
+      - ".github/workflows/config-app.yml"
+
+concurrency:
+  group: config-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Rust format check
+        working-directory: config-app/src-tauri
+        run: cargo fmt --all -- --check
+      - name: Cargo check
+        working-directory: config-app/src-tauri
+        run: cargo check --locked
+        continue-on-error: true
+      - name: Generate dependency lock
+        working-directory: config-app/src-tauri
+        run: cargo generate-lockfile
+      - name: Cargo check
+        working-directory: config-app/src-tauri
+        run: cargo check --locked
+      - name: Build Windows executable
+        working-directory: config-app/src-tauri
+        run: cargo build --release --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kbm-xinput-control-windows
+          path: config-app/src-tauri/target/release/kbm-xinput-control.exe
+          if-no-files-found: error
