@@ -33,8 +33,8 @@
 #include "ble_gamepad.h"
 #endif
 #if !CONFIG_APP_GAMEPAD_SELFTEST && \
-    ((CONFIG_APP_ENABLE_HID_HOST || CONFIG_APP_USB_HID_HOST) && \
-     (CONFIG_APP_ENABLE_GAMEPAD || CONFIG_APP_USB_PAD))
+    (CONFIG_APP_USB_PAD || \
+     (CONFIG_APP_ENABLE_GAMEPAD && (CONFIG_APP_ENABLE_HID_HOST || CONFIG_APP_USB_HID_HOST)))
 #include "input_mapper.h"
 #endif
 #if CONFIG_APP_ROLE_FAKE_KEYBOARD
@@ -194,8 +194,8 @@ void app_main(void)
  * over the same report.
  */
 #if !CONFIG_APP_GAMEPAD_SELFTEST && \
-    ((CONFIG_APP_ENABLE_HID_HOST || CONFIG_APP_USB_HID_HOST) && \
-     (CONFIG_APP_ENABLE_GAMEPAD || CONFIG_APP_USB_PAD))
+    (CONFIG_APP_USB_PAD || \
+     (CONFIG_APP_ENABLE_GAMEPAD && (CONFIG_APP_ENABLE_HID_HOST || CONFIG_APP_USB_HID_HOST)))
     ESP_ERROR_CHECK(input_mapper_start());
 #elif CONFIG_APP_GAMEPAD_SELFTEST
     ESP_LOGW(TAG, "pad selftest enabled - input mapping is INACTIVE");
