@@ -1,6 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if ! command -v idf.py >/dev/null 2>&1; then
+  if [[ -f /opt/esp/idf/export.sh ]]; then
+    # Official espressif/idf Docker images install IDF here but GitHub container jobs do
+    # not source the environment automatically.
+    source /opt/esp/idf/export.sh >/dev/null
+  elif [[ -n "${IDF_PATH:-}" && -f "$IDF_PATH/export.sh" ]]; then
+    source "$IDF_PATH/export.sh" >/dev/null
+  fi
+fi
+
+command -v idf.py >/dev/null 2>&1 || {
+  echo "idf.py not found; source ESP-IDF export.sh before running this script" >&2
+  exit 127
+}
+
 variant="${1:-}"
 if [[ -z "$variant" ]]; then
   echo "usage: $0 <c3|s3|c6|h2|s3input|s3pad>" >&2
