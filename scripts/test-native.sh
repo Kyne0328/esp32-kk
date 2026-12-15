@@ -6,3 +6,9 @@ cc -std=c11 -Wall -Wextra -Werror -I"$root/firmware/main" \
   "$root/firmware/main/input_curve.c" "$root/tests/test_input_curve.c" -o "$out"
 "$out"
 rm -f "$out"
+
+out="$root/.native-test-hid-parser"
+cc -std=c11 -Wall -Wextra -Werror -I"$root/firmware/main" \
+  "$root/firmware/main/hid_report_parser.c" "$root/tests/test_hid_report_parser.c" -o "$out"
+"$out"
+rm -f "$out"
