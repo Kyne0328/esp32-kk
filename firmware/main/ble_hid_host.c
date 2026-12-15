@@ -439,6 +439,13 @@ void ble_hid_host_take_state(hid_input_state_t *out)
     taskEXIT_CRITICAL(&s_mux);
 }
 
+void ble_hid_host_snapshot_state(hid_input_state_t *out)
+{
+    taskENTER_CRITICAL(&s_mux);
+    *out = s_state;
+    taskEXIT_CRITICAL(&s_mux);
+}
+
 void ble_hid_host_inject_mouse(uint8_t buttons, int32_t dx, int32_t dy, int32_t wheel)
 {
     taskENTER_CRITICAL(&s_mux);
