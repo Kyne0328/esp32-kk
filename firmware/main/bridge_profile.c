@@ -106,10 +106,7 @@ esp_err_t bridge_profiles_save(void)
     if (err != ESP_OK) {
         return err;
     }
-    err = nvs_set_blob(h, "profiles", &s_store, sizeof(s_store));
-    if (err == ESP_OK) {
-        err = nvs_set_u8(h, "active", s_active);
-    }
+    err = nvs_set_u8(h, "active", s_active);
     if (err == ESP_OK) {
         err = nvs_commit(h);
     }
@@ -119,6 +116,9 @@ esp_err_t bridge_profiles_save(void)
 
 esp_err_t bridge_profiles_init(void)
 {
+    /* Profile parameters are firmware/Kconfig defaults. Only the selected slot is persisted:
+     * recompiling with new tuning must take effect immediately instead of being shadowed by an
+     * old NVS blob from a previous build. */
     load_defaults();
 
     nvs_handle_t h;
@@ -127,20 +127,12 @@ esp_err_t bridge_profiles_init(void)
         return err;
     }
 
-    profile_store_t candidate;
-    size_t size = sizeof(candidate);
-    if (nvs_get_blob(h, "profiles", &candidate, &size) == ESP_OK &&
-        size == sizeof(candidate) && candidate.version == BRIDGE_PROFILE_VERSION) {
-        s_store = candidate;
-    }
-
     uint8_t active = s_active;
     if (nvs_get_u8(h, "active", &active) == ESP_OK && active < BRIDGE_PROFILE_COUNT) {
         s_active = active;
     }
     nvs_close(h);
 
-    /* Write defaults/upgrade result back so future boots have one canonical schema. */
     err = bridge_profiles_save();
     ESP_LOGI(TAG, "active profile %u/%u: %s", (unsigned)(s_active + 1),
              (unsigned)BRIDGE_PROFILE_COUNT, s_store.profiles[s_active].name);
