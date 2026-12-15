@@ -41,14 +41,22 @@ if(CONFIG_APP_USB_HID_HOST)
     list(APPEND reqs espressif__usb_host_hid usb)
 endif()
 
-# The glue between input and pad. Needed for either pad transport, but not when the pad is
-# running its own test pattern - the two would fight over the same report.
+# The glue between input and pad. The profile store is also used directly by the BLE
+# configuration service, so it has a lifetime independent of the mapper task.
+set(app_needs_profiles OFF)
 if(NOT CONFIG_APP_GAMEPAD_SELFTEST)
     if(CONFIG_APP_USB_PAD OR
        (CONFIG_APP_ENABLE_GAMEPAD AND
         (CONFIG_APP_ENABLE_HID_HOST OR CONFIG_APP_USB_HID_HOST)))
-        list(APPEND srcs "input_mapper.c" "input_curve.c" "bridge_profile.c")
+        list(APPEND srcs "input_mapper.c" "input_curve.c")
+        set(app_needs_profiles ON)
     endif()
+endif()
+if(CONFIG_APP_BLE_CONFIG)
+    set(app_needs_profiles ON)
+endif()
+if(app_needs_profiles)
+    list(APPEND srcs "bridge_profile.c")
 endif()
 
 if(CONFIG_APP_ROLE_FAKE_KEYBOARD)
