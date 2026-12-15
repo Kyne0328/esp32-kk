@@ -96,7 +96,7 @@ void input_shape_radial(int16_t *x, int16_t *y, int16_t max_magnitude,
 
     int32_t vx = *x;
     int32_t vy = *y;
-    uint32_t mag = isqrt_u32((uint32_t)(vx * vx + vy * vy));
+    uint32_t mag = isqrt_u32((uint32_t)((int64_t)vx * vx + (int64_t)vy * vy));
     if (mag == 0) {
         return;
     }
@@ -104,7 +104,7 @@ void input_shape_radial(int16_t *x, int16_t *y, int16_t max_magnitude,
     if (mag > (uint32_t)max_magnitude) {
         vx = vx * max_magnitude / (int32_t)mag;
         vy = vy * max_magnitude / (int32_t)mag;
-        mag = isqrt_u32((uint32_t)(vx * vx + vy * vy));
+        mag = isqrt_u32((uint32_t)((int64_t)vx * vx + (int64_t)vy * vy));
         if (mag == 0) {
             *x = 0;
             *y = 0;
