@@ -9,6 +9,7 @@
 #include <inttypes.h>
 #include <stdio.h>
 
+#include "esp_app_desc.h"
 #include "esp_chip_info.h"
 #include "esp_cpu.h"
 #include "esp_flash.h"
@@ -74,7 +75,8 @@ static void log_boot_banner(void)
         flash_size = 0;
     }
 
-    ESP_LOGI(TAG, "=== esp32-hid-gamepad-bridge ===");
+    const esp_app_desc_t *app = esp_app_get_description();
+    ESP_LOGI(TAG, "=== esp32-kbm-xinput-bridge %s ===", app->version);
     ESP_LOGI(TAG, "IDF %s, target %s rev v%d.%d, %d core(s)",
              esp_get_idf_version(), CONFIG_IDF_TARGET,
              chip.revision / 100, chip.revision % 100, chip.cores);
