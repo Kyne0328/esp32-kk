@@ -245,6 +245,9 @@ static void mapper_task(void *arg)
     bool profile_hotkey_was_down = false;
     int64_t wheel_up_until = 0;
     int64_t wheel_down_until = 0;
+#if CONFIG_APP_DEBUG_INPUT_TELEMETRY
+    int64_t last_cal_us = 0;
+#endif
 
     for (;;) {
         vTaskDelayUntil(&last_wake, period > 0 ? period : 1);
@@ -285,6 +288,18 @@ static void mapper_task(void *arg)
 
         out.buttons = buttons_from_state(&in, profile, profile_combo);
         out.dpad = profile_combo ? 0 : dpad_from_keys(&in);
+
+#if CONFIG_APP_DEBUG_INPUT_TELEMETRY
+        if (now - last_cal_us >= 100000) {
+            last_cal_us = now;
+            ESP_LOGI(TAG, "CAL profile=%s raw_dx=%" PRId32 " raw_dy=%" PRId32
+                          " ema_x=%" PRId32 " ema_y=%" PRId32
+                          " lx=%d ly=%d rx=%d ry=%d ads=%d sat=%d",
+                     profile->name, in.mouse_dx, in.mouse_dy,
+                     s_ema_x / EMA_FRAC, s_ema_y / EMA_FRAC,
+                     out.lx, out.ly, out.rx, out.ry, ads_percent, saturated);
+        }
+#endif
 
         if (in.mouse_wheel > 0 && profile->wheel_up_button) {
             wheel_up_until = now + (int64_t)profile->wheel_pulse_ms * 1000;
