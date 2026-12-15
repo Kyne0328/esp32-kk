@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Skip to controls</a>
   <div class="app-shell">
     <aside class="sidebar" aria-label="Primary navigation">
       <div class="brand">
@@ -52,7 +53,8 @@
       </div>
     </aside>
 
-    <main class="workspace">
+    <main id="main-content" class="workspace">
+      <h1 class="sr-only">KBM XInput Control</h1>
       <header class="topbar">
         <div>
           <p class="eyebrow">Active tuning profile</p>
@@ -81,7 +83,7 @@
         <div class="view-heading">
           <div>
             <p class="eyebrow">Left stick</p>
-            <h1 id="movement-title">Movement response</h1>
+            <h2 id="movement-title">Movement response</h2>
             <p>Shape digital WASD into a short, predictable analog-stick motion.</p>
           </div>
           <button id="reset-profile" class="text-button" type="button" disabled>Reset this profile</button>
@@ -92,7 +94,7 @@
             <div class="panel-heading">
               <div>
                 <span class="panel-kicker">WASD shaping</span>
-                <h2>Analog transition</h2>
+                <h3>Analog transition</h3>
               </div>
               <label class="switch">
                 <input id="wasd-smoothing" type="checkbox" />
@@ -133,7 +135,7 @@
             <div class="panel-heading">
               <div>
                 <span class="panel-kicker">Live output</span>
-                <h2>Left stick</h2>
+                <h3>Left stick</h3>
               </div>
               <span id="left-stick-readout" class="mono-value">0, 0</span>
             </div>
@@ -156,7 +158,7 @@
         <div class="view-heading">
           <div>
             <p class="eyebrow">Right stick</p>
-            <h1 id="aim-title">Aim response</h1>
+            <h2 id="aim-title">Aim response</h2>
             <p>Tune mouse speed, smoothing, response shape and ADS without recompiling firmware.</p>
           </div>
         </div>
@@ -164,7 +166,7 @@
         <div class="grid aim-grid">
           <article class="panel">
             <span class="panel-kicker">Mouse scaling</span>
-            <h2>Speed & smoothing</h2>
+            <h3>Speed & smoothing</h3>
 
             <label class="control-row" for="mouse-scale">
               <span>
@@ -190,7 +192,7 @@
             <div class="panel-heading">
               <div>
                 <span class="panel-kicker">Radial response</span>
-                <h2>Response curve</h2>
+                <h3>Response curve</h3>
               </div>
               <output id="curve-value" for="curve-strength" class="mono-value">30%</output>
             </div>
@@ -202,12 +204,13 @@
               <text x="276" y="186">input</text>
               <text x="2" y="24">100</text>
             </svg>
+            <label class="sr-only" for="curve-strength">Right-stick response curve strength</label>
             <input id="curve-strength" class="range" type="range" min="0" max="100" step="1" value="30" />
           </article>
 
           <article class="panel">
             <span class="panel-kicker">Right mouse button</span>
-            <h2>ADS sensitivity</h2>
+            <h3>ADS sensitivity</h3>
 
             <label class="control-row" for="ads-percent">
               <span>
@@ -234,7 +237,7 @@
         <div class="view-heading">
           <div>
             <p class="eyebrow">Virtual controller</p>
-            <h1 id="mappings-title">Input mappings</h1>
+            <h2 id="mappings-title">Input mappings</h2>
             <p>Assign keyboard and mouse inputs to the controller controls the mapper already exposes.</p>
           </div>
         </div>
@@ -242,13 +245,13 @@
         <div class="grid mappings-layout">
           <article class="panel">
             <span class="panel-kicker">Buttons</span>
-            <h2>Keyboard & mouse</h2>
+            <h3>Keyboard & mouse</h3>
             <div id="mapping-list" class="mapping-list"></div>
           </article>
 
           <article class="panel">
             <span class="panel-kicker">Scroll wheel</span>
-            <h2>Wheel pulses</h2>
+            <h3>Wheel pulses</h3>
             <div class="select-row">
               <label for="wheel-up">Wheel up</label>
               <select id="wheel-up"></select>
@@ -274,7 +277,7 @@
         <div class="view-heading">
           <div>
             <p class="eyebrow">Live telemetry</p>
-            <h1 id="diagnostics-title">Diagnostics</h1>
+            <h2 id="diagnostics-title">Diagnostics</h2>
             <p>Configuration telemetry runs at a low BLE rate and does not replace the 1 kHz USB controller path.</p>
           </div>
         </div>
@@ -291,7 +294,7 @@
         <div class="grid two-column diagnostics-grid">
           <article class="panel stick-panel compact">
             <div class="panel-heading">
-              <div><span class="panel-kicker">LX / LY</span><h2>Left stick</h2></div>
+              <div><span class="panel-kicker">LX / LY</span><h3>Left stick</h3></div>
               <span id="diag-left-readout" class="mono-value">0, 0</span>
             </div>
             <div class="stick-stage">
@@ -304,7 +307,7 @@
 
           <article class="panel stick-panel compact">
             <div class="panel-heading">
-              <div><span class="panel-kicker">RX / RY</span><h2>Right stick</h2></div>
+              <div><span class="panel-kicker">RX / RY</span><h3>Right stick</h3></div>
               <span id="diag-right-readout" class="mono-value">0, 0</span>
             </div>
             <div class="stick-stage">
@@ -319,7 +322,7 @@
         <article class="panel protocol-panel">
           <div>
             <span class="panel-kicker">Transport</span>
-            <h2>BLE settings link</h2>
+            <h3>BLE settings link</h3>
           </div>
           <dl>
             <div><dt>Telemetry rate</dt><dd id="diag-telemetry-rate">—</dd></div>
@@ -332,12 +335,12 @@
     </main>
   </div>
 
-  <dialog id="device-dialog" class="device-dialog">
+  <dialog id="device-dialog" class="device-dialog" aria-labelledby="device-dialog-title">
     <form method="dialog" class="dialog-shell">
       <div class="dialog-heading">
         <div>
           <p class="eyebrow">Bluetooth LE</p>
-          <h2>Find your bridge</h2>
+          <h2 id="device-dialog-title">Find your bridge</h2>
           <p>The app scans only for the KBM XInput configuration service.</p>
         </div>
         <button class="icon-button" value="cancel" aria-label="Close device picker" type="submit">×</button>
@@ -357,6 +360,6 @@
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="./app.js"></script>
+  <script src="./app.js" defer></script>
 </body>
 </html>
