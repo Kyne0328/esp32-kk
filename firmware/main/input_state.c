@@ -29,6 +29,13 @@ void input_state_take(hid_input_state_t *out)
     taskEXIT_CRITICAL(&s_mux);
 }
 
+void input_state_snapshot(hid_input_state_t *out)
+{
+    taskENTER_CRITICAL(&s_mux);
+    *out = s_state;
+    taskEXIT_CRITICAL(&s_mux);
+}
+
 void input_state_set_keyboard(uint8_t modifiers, const uint8_t keys[HID_KEYS_MAX])
 {
     taskENTER_CRITICAL(&s_mux);
