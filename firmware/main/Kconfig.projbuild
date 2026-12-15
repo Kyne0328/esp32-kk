@@ -3,7 +3,6 @@ menu "HID bridge (application configuration)"
     config APP_ENABLE_HID_HOST
         bool "Central role: receive reports from a BLE keyboard and mouse"
         depends on !APP_ROLE_FAKE_KEYBOARD
-        depends on !APP_USB_HID_HOST
         default y
         help
             Enables the BLE scanner and esp_hidh (GATT client). Can be turned off to
@@ -12,7 +11,6 @@ menu "HID bridge (application configuration)"
     config APP_ENABLE_GAMEPAD
         bool "Peripheral role: present a HID gamepad to the PC"
         depends on !APP_ROLE_FAKE_KEYBOARD
-        depends on !APP_USB_PAD
         default y
         help
             Enables our own GATT server with HID service 0x1812 and advertising.
@@ -258,7 +256,6 @@ menu "HID bridge (application configuration)"
         depends on SOC_USB_OTG_SUPPORTED
         depends on !APP_ROLE_FAKE_KEYBOARD
         depends on !APP_ENABLE_GAMEPAD
-        depends on !APP_USB_HID_HOST
         default n
         help
             Presents an Xbox 360 wired controller (VID 0x045E, PID 0x028E) over USB, which is
