@@ -393,7 +393,7 @@
 
       const rssi = document.createElement("span");
       rssi.className = "rssi";
-      rssi.textContent = device.rssi == null ? "BLE" : `${device.rssi} dBm`;
+      rssi.textContent = device.rssi === null || device.rssi === undefined ? "BLE" : `${device.rssi} dBm`;
 
       button.append(copy, rssi);
       button.addEventListener("click", () => connectDevice(device));
