@@ -310,7 +310,7 @@ static void mapper_task(void *arg)
             ESP_LOGI(TAG, "CAL profile=%s raw_dx=%" PRId32 " raw_dy=%" PRId32
                           " ema_x=%" PRId32 " ema_y=%" PRId32
                           " lx=%d ly=%d rx=%d ry=%d ads=%d sat=%d",
-                     profile->name, in.mouse_dx, in.mouse_dy,
+                     profile.name, in.mouse_dx, in.mouse_dy,
                      s_ema_x / EMA_FRAC, s_ema_y / EMA_FRAC,
                      out.lx, out.ly, out.rx, out.ry, ads_percent, saturated);
         }
