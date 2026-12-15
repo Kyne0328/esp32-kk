@@ -134,7 +134,8 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist/app | Out-Null
-          Copy-Item config-app/src-tauri/target/release/kbm-xinput-control.exe dist/app/KBM-XInput-Control.exe
+          Copy-Item config-app/src-tauri/target/release/kbm-xinput-control.exe dist/KBM-XInput-Control.exe
+          Copy-Item dist/KBM-XInput-Control.exe dist/app/KBM-XInput-Control.exe
           Copy-Item config-app/README.md dist/app/README.md
           Compress-Archive -Path dist/app/* -DestinationPath dist/KBM-XInput-Control-Windows.zip -Force
 
@@ -150,12 +151,12 @@ jobs:
     needs: [firmware, config-app]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: release
           merge-multiple: true
-
-      - uses: actions/checkout@v4
 
       - name: Resolve release tag
         id: release
@@ -178,7 +179,9 @@ jobs:
         run: |
           set -euo pipefail
           cd release
-          sha256sum *.zip *.exe > SHA256SUMS.txt
+          find . -maxdepth 1 -type f \( -name '*.zip' -o -name '*.exe' \) -printf '%f\0' \
+            | sort -z \
+            | xargs -0 sha256sum > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Write release notes
