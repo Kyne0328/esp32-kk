@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Native regression tests
+        run: bash scripts/test-native.sh
+      - name: Documentation links
+        run: python3 scripts/check_doc_links.py
+
+  firmware:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.5.1
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [c3, s3, c6, h2, s3input, s3pad]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ${{ matrix.variant }}
+        run: bash scripts/build-variant.sh "${{ matrix.variant }}"
+      - name: Confirm local esp_hid fork
+        run: python3 scripts/check_local_esp_hid.py "firmware/build.${{ matrix.variant }}"
+      - name: Validate XInput descriptor
+        if: matrix.variant == 's3pad'
+        run: python3 scripts/check_xinput_descriptor.py "firmware/build.s3pad"
