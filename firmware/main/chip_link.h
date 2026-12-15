@@ -37,13 +37,18 @@ esp_err_t chip_link_start(void);
  * task would stall the very BLE link the report came from.
  *
  * Deltas are per report, not accumulated: the receiver does the accumulating, exactly as
- * a local mouse would have it done in ble_hid_host.
+ * a local mouse would have it done in ble_hid_host. Mouse button state is absolute and is
+ * refreshed with every keepalive so a dropped final release self-heals.
+ *
+ * Wire frames carry an 8-bit sequence number. The receiver logs sequence gaps separately
+ * from CRC failures, making dropped valid frames observable.
  */
 void chip_link_send_mouse(uint8_t buttons, int32_t dx, int32_t dy, int32_t wheel);
 
 /*
  * Sender only: absolute keyboard state, boot-protocol layout (modifier bitmap + up to six
- * keycodes). Absolute rather than incremental, so a lost frame self-heals on the next one.
+ * keycodes). Absolute state is refreshed with every keepalive, so even a lost final
+ * release self-heals within one keepalive interval.
  *
  * Only the USB build uses this: on the BLE split bridge the keyboard is local to the host
  * chip and never crosses the wire.
