@@ -31,10 +31,6 @@ jobs:
       - name: Rust format check
         working-directory: config-app/src-tauri
         run: cargo fmt --all -- --check
-      - name: Cargo check
-        working-directory: config-app/src-tauri
-        run: cargo check --locked
-        continue-on-error: true
       - name: Generate dependency lock
         working-directory: config-app/src-tauri
         run: cargo generate-lockfile
