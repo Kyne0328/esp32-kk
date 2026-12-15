@@ -47,6 +47,10 @@ typedef struct {
  */
 void input_state_take(hid_input_state_t *out);
 
+/* Non-destructive diagnostic snapshot. Unlike input_state_take(), this never consumes
+ * accumulated mouse motion and is safe for heartbeat/telemetry readers. */
+void input_state_snapshot(hid_input_state_t *out);
+
 /* Absolute keyboard state, as it arrives (boot-protocol layout). */
 void input_state_set_keyboard(uint8_t modifiers, const uint8_t keys[HID_KEYS_MAX]);
 
