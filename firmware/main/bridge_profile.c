@@ -4,6 +4,7 @@
 
 #include "esp_log.h"
 #include "nvs.h"
+#include "sdkconfig.h"
 
 #define KEY_E     0x08
 #define KEY_F     0x09
@@ -43,23 +44,25 @@ static bridge_profile_t make_profile(const char *name, bool wasd_smoothing,
         .mouse_smoothing_ms = mouse_smoothing_ms,
         .mouse_curve_strength = curve,
         .ads_percent = ads_percent,
-        .ads_blend_ms = 20,
-        .wheel_up_button = 0,
-        .wheel_down_button = 0,
-        .wheel_pulse_ms = 30,
+        .ads_blend_ms = CONFIG_APP_MOUSE_ADS_BLEND_MS,
+        .wheel_up_button = CONFIG_APP_WHEEL_UP_BUTTON,
+        .wheel_down_button = CONFIG_APP_WHEEL_DOWN_BUTTON,
+        .wheel_pulse_ms = CONFIG_APP_WHEEL_PULSE_MS,
         .bindings = {
-            BIND(BRIDGE_BIND_MOUSE_BUTTON, 0x01, 1),
-            BIND(BRIDGE_BIND_MOUSE_BUTTON, 0x02, 2),
-            BIND(BRIDGE_BIND_MOUSE_BUTTON, 0x04, 3),
-            BIND(BRIDGE_BIND_KEY, KEY_SPACE, 4),
-            BIND(BRIDGE_BIND_MODIFIER, MOD_LSHIFT, 5),
-            BIND(BRIDGE_BIND_MODIFIER, MOD_LCTRL, 6),
-            BIND(BRIDGE_BIND_KEY, KEY_E, 7),
-            BIND(BRIDGE_BIND_KEY, KEY_Q, 8),
-            BIND(BRIDGE_BIND_KEY, KEY_R, 9),
-            BIND(BRIDGE_BIND_KEY, KEY_F, 10),
-            BIND(BRIDGE_BIND_KEY, KEY_TAB, 11),
-            BIND(BRIDGE_BIND_KEY, KEY_ESC, 12),
+            BIND(BRIDGE_BIND_MOUSE_BUTTON, 0x01, CONFIG_APP_BIND_MOUSE1_BUTTON),
+            BIND(BRIDGE_BIND_MOUSE_BUTTON, 0x02, CONFIG_APP_BIND_MOUSE2_BUTTON),
+            BIND(BRIDGE_BIND_MOUSE_BUTTON, 0x04, CONFIG_APP_BIND_MOUSE3_BUTTON),
+            BIND(BRIDGE_BIND_MOUSE_BUTTON, 0x08, CONFIG_APP_BIND_MOUSE4_BUTTON),
+            BIND(BRIDGE_BIND_MOUSE_BUTTON, 0x10, CONFIG_APP_BIND_MOUSE5_BUTTON),
+            BIND(BRIDGE_BIND_KEY, KEY_SPACE, CONFIG_APP_BIND_SPACE_BUTTON),
+            BIND(BRIDGE_BIND_MODIFIER, MOD_LSHIFT, CONFIG_APP_BIND_LSHIFT_BUTTON),
+            BIND(BRIDGE_BIND_MODIFIER, MOD_LCTRL, CONFIG_APP_BIND_LCTRL_BUTTON),
+            BIND(BRIDGE_BIND_KEY, KEY_E, CONFIG_APP_BIND_E_BUTTON),
+            BIND(BRIDGE_BIND_KEY, KEY_Q, CONFIG_APP_BIND_Q_BUTTON),
+            BIND(BRIDGE_BIND_KEY, KEY_R, CONFIG_APP_BIND_R_BUTTON),
+            BIND(BRIDGE_BIND_KEY, KEY_F, CONFIG_APP_BIND_F_BUTTON),
+            BIND(BRIDGE_BIND_KEY, KEY_TAB, CONFIG_APP_BIND_TAB_BUTTON),
+            BIND(BRIDGE_BIND_KEY, KEY_ESC, CONFIG_APP_BIND_ESC_BUTTON),
         },
     };
     strncpy(p.name, name, sizeof(p.name) - 1);
@@ -70,9 +73,29 @@ static void load_defaults(void)
 {
     memset(&s_store, 0, sizeof(s_store));
     s_store.version = BRIDGE_PROFILE_VERSION;
-    s_store.profiles[0] = make_profile("Raw", false, 0, 0, 45, 20, 0, 100);
-    s_store.profiles[1] = make_profile("FPS", true, 20, 10, 45, 50, 30, 65);
-    s_store.profiles[2] = make_profile("Precision", true, 25, 10, 40, 80, 55, 55);
+    s_store.profiles[0] = make_profile("Raw", false, 0, 0,
+                                            CONFIG_APP_WASD_WALK_PERCENT,
+                                            0, 0, 100);
+    s_store.profiles[1] = make_profile("FPS", true,
+                                            CONFIG_APP_WASD_ATTACK_MS,
+                                            CONFIG_APP_WASD_RELEASE_MS,
+                                            CONFIG_APP_WASD_WALK_PERCENT,
+                                            CONFIG_APP_MOUSE_SMOOTHING_MS,
+                                            CONFIG_APP_MOUSE_CURVE_STRENGTH,
+                                            CONFIG_APP_MOUSE_ADS_PERCENT);
+    s_store.profiles[2] = make_profile("Precision", true,
+                                            CONFIG_APP_WASD_ATTACK_MS + 5,
+                                            CONFIG_APP_WASD_RELEASE_MS,
+                                            CONFIG_APP_WASD_WALK_PERCENT > 5
+                                                ? CONFIG_APP_WASD_WALK_PERCENT - 5
+                                                : CONFIG_APP_WASD_WALK_PERCENT,
+                                            CONFIG_APP_MOUSE_SMOOTHING_MS + 30,
+                                            CONFIG_APP_MOUSE_CURVE_STRENGTH < 75
+                                                ? CONFIG_APP_MOUSE_CURVE_STRENGTH + 25
+                                                : 100,
+                                            CONFIG_APP_MOUSE_ADS_PERCENT > 10
+                                                ? CONFIG_APP_MOUSE_ADS_PERCENT - 10
+                                                : CONFIG_APP_MOUSE_ADS_PERCENT);
     s_active = 1;
 }
 
