@@ -62,6 +62,23 @@ input:focus-visible {
   outline-offset: 3px;
 }
 
+.skip-link {
+  position: fixed;
+  left: 16px;
+  top: 12px;
+  z-index: 100;
+  padding: 10px 14px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: #07120e;
+  font-weight: 700;
+  transform: translateY(-160%);
+}
+
+.skip-link:focus {
+  transform: translateY(0);
+}
+
 .sr-only {
   position: absolute;
   width: 1px;
@@ -208,6 +225,7 @@ input:focus-visible {
 }
 
 .nav-item {
+  min-height: 44px;
   display: flex;
   align-items: center;
   gap: 11px;
@@ -289,6 +307,7 @@ input:focus-visible {
 
 .profile-tab {
   min-width: 82px;
+  min-height: 44px;
   padding: 7px 13px;
   border: 0;
   border-radius: 8px;
@@ -335,7 +354,7 @@ input:focus-visible {
 }
 
 .button {
-  min-height: 38px;
+  min-height: 44px;
   padding: 0 15px;
   border-radius: 10px;
   font-size: 12px;
@@ -473,7 +492,8 @@ input:focus-visible {
   box-shadow: var(--shadow);
 }
 
-.panel h2 {
+.panel h2,
+.panel h3 {
   margin: 0 0 21px;
   font-size: 17px;
   font-weight: 610;
@@ -689,6 +709,7 @@ input:focus-visible {
 
 select {
   min-width: 130px;
+  min-height: 44px;
   padding: 7px 28px 7px 9px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -800,8 +821,8 @@ select {
 }
 
 .icon-button {
-  width: 34px;
-  height: 34px;
+  width: 44px;
+  height: 44px;
   border-radius: 9px;
   background: var(--panel-2);
   color: var(--muted-strong);
