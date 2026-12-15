@@ -1,7 +1,7 @@
 # VARIANT: USB pad chip of the S3+S3 USB bridge.
 #
 # This chip is a USB DEVICE: it presents an Xbox 360 wired controller to the PC and gets its
-# input state from the other S3 over UART. No BLE at all here.
+# input state from the other S3 over UART. BLE is used only for the configuration app.
 #
 # Use with:  scripts\build-native-win.bat esp32s3 s3pad
 #            scripts\flash-win.bat COM<n> esp32s3 s3pad
@@ -12,6 +12,9 @@ CONFIG_APP_ENABLE_GAMEPAD=n
 CONFIG_APP_USB_PAD=y
 CONFIG_APP_USB_HID_HOST=n
 CONFIG_APP_LINK_RECEIVER=y
+CONFIG_APP_BLE_CONFIG=y
+CONFIG_APP_BLE_CONFIG_DEVICE_NAME="KBM XInput Bridge"
+CONFIG_APP_BLE_CONFIG_TELEMETRY_HZ=20
 
 # The link is the only input source here, so losing it must clear the pad quickly rather
 # than leaving a stick deflected. 500 ms is two keepalive periods plus margin.
