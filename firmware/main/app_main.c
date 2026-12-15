@@ -35,6 +35,12 @@
 #if CONFIG_APP_BLE_CONFIG
 #include "ble_config.h"
 #endif
+#if CONFIG_APP_BLE_CONFIG || \
+    (!CONFIG_APP_GAMEPAD_SELFTEST && \
+     (CONFIG_APP_USB_PAD || \
+      (CONFIG_APP_ENABLE_GAMEPAD && (CONFIG_APP_ENABLE_HID_HOST || CONFIG_APP_USB_HID_HOST))))
+#include "bridge_profile.h"
+#endif
 #if !CONFIG_APP_GAMEPAD_SELFTEST && \
     (CONFIG_APP_USB_PAD || \
      (CONFIG_APP_ENABLE_GAMEPAD && (CONFIG_APP_ENABLE_HID_HOST || CONFIG_APP_USB_HID_HOST)))
@@ -183,6 +189,13 @@ void app_main(void)
 #endif
 #if CONFIG_APP_ENABLE_GAMEPAD
     ESP_ERROR_CHECK(ble_gamepad_start());
+#endif
+
+#if CONFIG_APP_BLE_CONFIG || \
+    (!CONFIG_APP_GAMEPAD_SELFTEST && \
+     (CONFIG_APP_USB_PAD || \
+      (CONFIG_APP_ENABLE_GAMEPAD && (CONFIG_APP_ENABLE_HID_HOST || CONFIG_APP_USB_HID_HOST))))
+    ESP_ERROR_CHECK(bridge_profiles_init());
 #endif
 
 /*
