@@ -1,0 +1,37 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define INPUT_CURVE_Q15_ONE 32768
+
+typedef struct {
+    int16_t start;
+    int16_t target;
+    int16_t current;
+    int64_t start_us;
+    uint32_t duration_ms;
+    bool active;
+} input_transition_t;
+
+void input_transition_init(input_transition_t *t, int16_t value);
+void input_transition_set_target(input_transition_t *t, int16_t target, int64_t now_us,
+                                 uint32_t duration_ms);
+int16_t input_transition_step(input_transition_t *t, int64_t now_us);
+
+/* Shapes a vector radially. strength_percent=0 is linear, 100 is quadratic/soft-center.
+ * The vector is first clamped to max_magnitude, so diagonals can never exceed the stick circle. */
+void input_shape_radial(int16_t *x, int16_t *y, int16_t max_magnitude,
+                        uint8_t strength_percent);
+
+/* Digital WASD target with circular diagonal normalization and optional walk scaling. */
+void input_wasd_target(bool left, bool right, bool up, bool down, int16_t max_magnitude,
+                       uint8_t scale_percent, int16_t *out_x, int16_t *out_y);
+
+#ifdef __cplusplus
+}
+#endif
