@@ -370,6 +370,135 @@ menu "HID bridge (application configuration)"
             The pad is unusable while this is on - one axis jitters by a single unit
             continuously. It is a measuring instrument, not a feature.
 
+    menu "Input shaping and mappings"
+
+        config APP_WASD_ATTACK_MS
+            int "FPS profile: WASD attack time [ms]"
+            range 0 250
+            default 20
+            help
+                Time for a newly pressed WASD direction to reach its normalized target.
+                The mapper uses a smoothstep trajectory and elapsed time, so 20 ms means
+                approximately the same thing at 100 Hz BLE and 1 kHz USB.
+
+        config APP_WASD_RELEASE_MS
+            int "FPS profile: WASD release time [ms]"
+            range 0 250
+            default 10
+
+        config APP_WASD_WALK_PERCENT
+            int "FPS profile: Left-Alt walk stick magnitude [%]"
+            range 1 100
+            default 45
+
+        config APP_MOUSE_SMOOTHING_MS
+            int "FPS profile: mouse EMA time constant [ms]"
+            range 0 500
+            default 50
+            help
+                Zero disables EMA and uses each mapper interval's accumulated mouse delta
+                directly. The value is converted to mapper ticks at runtime.
+
+        config APP_MOUSE_CURVE_STRENGTH
+            int "FPS profile: right-stick soft-center curve [%]"
+            range 0 100
+            default 30
+            help
+                0 is linear. 100 is a quadratic radial response. Intermediate values blend
+                the two while preserving direction and circular stick limits.
+
+        config APP_MOUSE_ADS_PERCENT
+            int "FPS profile: right-stick sensitivity while RMB/ADS is held [%]"
+            range 1 100
+            default 65
+
+        config APP_MOUSE_ADS_BLEND_MS
+            int "FPS profile: ADS sensitivity blend time [ms]"
+            range 0 250
+            default 20
+
+        config APP_WHEEL_UP_BUTTON
+            int "Wheel up -> gamepad button (0 disables)"
+            range 0 12
+            default 0
+
+        config APP_WHEEL_DOWN_BUTTON
+            int "Wheel down -> gamepad button (0 disables)"
+            range 0 12
+            default 0
+
+        config APP_WHEEL_PULSE_MS
+            int "Mouse wheel virtual-button pulse [ms]"
+            range 1 250
+            default 30
+
+        config APP_BIND_MOUSE1_BUTTON
+            int "Mouse 1 -> gamepad button (0 disables)"
+            range 0 12
+            default 1
+        config APP_BIND_MOUSE2_BUTTON
+            int "Mouse 2 -> gamepad button (0 disables)"
+            range 0 12
+            default 2
+        config APP_BIND_MOUSE3_BUTTON
+            int "Mouse 3 -> gamepad button (0 disables)"
+            range 0 12
+            default 3
+        config APP_BIND_MOUSE4_BUTTON
+            int "Mouse 4 -> gamepad button (0 disables)"
+            range 0 12
+            default 0
+        config APP_BIND_MOUSE5_BUTTON
+            int "Mouse 5 -> gamepad button (0 disables)"
+            range 0 12
+            default 0
+        config APP_BIND_SPACE_BUTTON
+            int "Space -> gamepad button (0 disables)"
+            range 0 12
+            default 4
+        config APP_BIND_LSHIFT_BUTTON
+            int "Left Shift -> gamepad button (0 disables)"
+            range 0 12
+            default 5
+        config APP_BIND_LCTRL_BUTTON
+            int "Left Ctrl -> gamepad button (0 disables)"
+            range 0 12
+            default 6
+        config APP_BIND_E_BUTTON
+            int "E -> gamepad button (0 disables)"
+            range 0 12
+            default 7
+        config APP_BIND_Q_BUTTON
+            int "Q -> gamepad button (0 disables)"
+            range 0 12
+            default 8
+        config APP_BIND_R_BUTTON
+            int "R -> gamepad button (0 disables)"
+            range 0 12
+            default 9
+        config APP_BIND_F_BUTTON
+            int "F -> gamepad button (0 disables)"
+            range 0 12
+            default 10
+        config APP_BIND_TAB_BUTTON
+            int "Tab -> gamepad button (0 disables)"
+            range 0 12
+            default 11
+        config APP_BIND_ESC_BUTTON
+            int "Esc -> gamepad button (0 disables)"
+            range 0 12
+            default 12
+
+        config APP_DEBUG_INPUT_TELEMETRY
+            bool "Diagnostics: emit 10 Hz input-shaping calibration lines"
+            default n
+            help
+                Logs raw mouse delta, EMA accumulator, final sticks, ADS percentage,
+                saturation, and active profile every 100 ms. Intended for
+                scripts/calibrate_input.py; leave off for normal play.
+
+    endmenu
+
     config APP_MOUSE_SCALE_DIV
         int "Mapping: mouse sensitivity divisor"
         depends on (APP_ENABLE_GAMEPAD && APP_ENABLE_HID_HOST) || APP_USB_PAD
