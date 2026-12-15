@@ -39,8 +39,9 @@ endif()
 # The glue between input and pad. Needed for either pad transport, but not when the pad is
 # running its own test pattern - the two would fight over the same report.
 if(NOT CONFIG_APP_GAMEPAD_SELFTEST)
-    if((CONFIG_APP_ENABLE_HID_HOST AND CONFIG_APP_ENABLE_GAMEPAD) OR CONFIG_APP_USB_PAD)
-        list(APPEND srcs "input_mapper.c")
+    if((CONFIG_APP_ENABLE_HID_HOST OR CONFIG_APP_USB_HID_HOST) AND
+       (CONFIG_APP_ENABLE_GAMEPAD OR CONFIG_APP_USB_PAD))
+        list(APPEND srcs "input_mapper.c" "input_curve.c" "bridge_profile.c")
     endif()
 endif()
 
