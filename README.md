@@ -22,7 +22,7 @@ at 1 ms with no pairing anywhere.
 - **Played in Apex Legends**, and Rocket League and Steam's controller test see the pad as an
   ordinary XInput controller. Windows loads *its own* Xbox driver in both transports and sends
   rumble back to us — which only that driver does.
-- **1 kHz end to end over USB.** The dongle is polled every 1 ms, the UART link needs 108 µs per
+- **1 kHz end to end over USB.** The dongle is polled every 1 ms, the UART link needs 119 µs per
   frame, and the pad's IN endpoint is polled every 1 ms; **997 Hz** measured through
   `XInputGetState` with an instrument that removes the hand from the measurement. Added latency
   is one task period plus one poll, so **≤ 2 ms**.
@@ -213,8 +213,8 @@ BLE keyboard ──→ S3 (central) ─┐
 BLE mouse ─────→ H2 (central) ──→ UART ──→ S3
 ```
 
-**The point is not the speed of the wire.** A mouse frame is 10 bytes, which at 921600 baud is
-~108 µs, against a BLE connection interval of 7.5–15 ms: four orders of magnitude apart, so the
+**The point is not the speed of the wire.** A mouse frame is 11 bytes, which at 921600 baud is
+~119 µs, against a BLE connection interval of 7.5–15 ms: four orders of magnitude apart, so the
 transport is not part of the latency. The gain is **radio time** — each chip serves fewer links
 instead of one antenna interleaving keyboard, mouse and pad.
 
@@ -398,7 +398,7 @@ initiate a shorter interval:
 | Hop | Rate |
 |---|---|
 | mouse → H2 | 7.5 ms = **133 Hz** |
-| H2 → S3 over UART | 108 µs per frame — not a limiter |
+| H2 → S3 over UART | 119 µs per frame — not a limiter |
 | keyboard → S3 | 15 ms = 66 Hz (133 Hz whenever the keyboard itself asks) |
 | S3 → PC (pad) | 7.5 ms = **133 Hz** |
 
@@ -407,7 +407,7 @@ initiate a shorter interval:
 | Hop | Rate | Set by |
 |---|---|---|
 | dongle → input chip | **~750 Hz** | the dongle's `bInterval`, i.e. 1 ms polling |
-| input chip → pad chip | 108 µs per frame at 921600 baud | not a limiter — ~11 % of the wire at 1000 frames/s |
+| input chip → pad chip | 119 µs per frame at 921600 baud | not a limiter — ~11 % of the wire at 1000 frames/s |
 | pad chip → PC | **997 Hz** transport ceiling; 830 Hz *observed* with a real mouse | the IN endpoint's 1 ms interval |
 
 Those last two numbers mean different things and the difference matters. Both were measured from
