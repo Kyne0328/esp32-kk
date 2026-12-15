@@ -27,6 +27,9 @@ esp_err_t ble_hid_host_start(void);
  * process, so every delta ends up in exactly one gamepad report. */
 void ble_hid_host_take_state(hid_input_state_t *out);
 
+/* Non-destructive diagnostic snapshot; never consumes accumulated mouse motion. */
+void ble_hid_host_snapshot_state(hid_input_state_t *out);
+
 /*
  * Split bridge: feed a mouse report that arrived from the other chip over UART, as if it
  * had come from a mouse connected here. Accumulates exactly like the local path, so the
