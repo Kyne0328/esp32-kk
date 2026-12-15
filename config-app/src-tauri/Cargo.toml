@@ -1,6 +1,6 @@
 [package]
 name = "kbm-xinput-control"
-version = "0.1.0"
+version = "0.2.0"
 description = "BLE configuration utility for esp32-kbm-xinput-bridge"
 authors = ["Kyne0328"]
 edition = "2021"
