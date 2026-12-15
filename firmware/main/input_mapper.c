@@ -89,6 +89,13 @@ static int8_t clamp_axis(int32_t v)
     return (int8_t)v;
 }
 
+static int16_t clamp_i16(int32_t v)
+{
+    if (v > INT16_MAX) return INT16_MAX;
+    if (v < INT16_MIN) return INT16_MIN;
+    return (int16_t)v;
+}
+
 static uint32_t ema_ticks_for_ms(uint16_t smoothing_ms)
 {
     if (smoothing_ms == 0) {
@@ -130,8 +137,10 @@ static void stick_from_mouse(const hid_input_state_t *st, const bridge_profile_t
                      raw_y > AXIS_MAX || raw_y < -AXIS_MAX;
     }
 
-    int16_t x = (int16_t)clamp_axis(raw_x);
-    int16_t y = (int16_t)clamp_axis(raw_y);
+    /* Preserve the raw X:Y ratio until the radial clamp. Per-axis clamping first would
+     * bend fast diagonal mouse movement toward 45 degrees. */
+    int16_t x = clamp_i16(raw_x);
+    int16_t y = clamp_i16(raw_y);
     input_shape_radial(&x, &y, AXIS_MAX, profile->mouse_curve_strength);
     *out_x = (int8_t)x;
     *out_y = (int8_t)y;
