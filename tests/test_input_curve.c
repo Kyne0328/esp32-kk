@@ -65,6 +65,14 @@ static void test_radial_shape(void)
     input_shape_radial(&x, &y, 127, 100);
     assert(x >= 31 && x <= 33);
     assert(y == 0);
+
+    /* Saturation is radial: a 10:1 input stays close to 10:1 rather than being
+     * bent toward a 45-degree diagonal by per-axis clipping. */
+    x = 300;
+    y = 30;
+    input_shape_radial(&x, &y, 127, 0);
+    assert(x >= 125 && x <= 127);
+    assert(y >= 11 && y <= 13);
 }
 
 int main(void)
