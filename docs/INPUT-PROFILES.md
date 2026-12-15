@@ -67,6 +67,23 @@ Menuconfig exposes the target gamepad button (0 disables, 1-12 enables) for:
 Wheel up/down can optionally emit a timed gamepad-button pulse. A pulse is held for
 APP_WHEEL_PULSE_MS rather than one mapper tick, so it remains visible across USB/BLE scheduling.
 
+The shared button numbers retain the original bridge semantics:
+
+| Button number | XInput meaning |
+|---:|---|
+| 1 | Right Trigger |
+| 2 | Left Trigger |
+| 3 | Right Stick click (R3) |
+| 4 | A |
+| 5 | Left Stick click (L3) |
+| 6 | B |
+| 7 | X |
+| 8 | Y |
+| 9 | LB |
+| 10 | RB |
+| 11 | Back / View |
+| 12 | Start / Menu |
+
 ## Calibration
 
 Enable CONFIG_APP_DEBUG_INPUT_TELEMETRY=y.
