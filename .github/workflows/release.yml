@@ -1,0 +1,47 @@
+name: Release firmware
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.5.1
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [c3, s3, c6, h2, s3input, s3pad]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: bash scripts/build-variant.sh "${{ matrix.variant }}"
+      - name: Package flash files
+        shell: bash
+        run: |
+          mkdir -p dist
+          build="firmware/build.${{ matrix.variant }}"
+          cp "$build/hid_gamepad_bridge.bin" "dist/esp32-kbm-xinput-bridge-${{ matrix.variant }}.bin"
+          tar -czf "dist/esp32-kbm-xinput-bridge-${{ matrix.variant }}-flash-files.tar.gz"             -C "$build" hid_gamepad_bridge.bin bootloader/bootloader.bin             partition_table/partition-table.bin flash_args
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.variant }}
+          path: dist/*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" release/*             --repo "${GITHUB_REPOSITORY}"             --title "${GITHUB_REF_NAME}"             --generate-notes
