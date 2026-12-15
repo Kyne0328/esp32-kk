@@ -39,6 +39,9 @@ static const char *TAG = "usb_host";
 typedef struct {
     hid_host_device_handle_t handle;
     uint8_t proto; /* HID_PROTOCOL_KEYBOARD / HID_PROTOCOL_MOUSE */
+    uint8_t modifiers;
+    uint8_t keys[HID_KEYS_MAX];
+    uint8_t mouse_buttons;
     bool in_use;
 } iface_t;
 
@@ -61,54 +64,104 @@ int usb_hid_host_device_count(void)
     return s_open_count;
 }
 
+static iface_t *find_iface(hid_host_device_handle_t handle)
+{
+    for (int i = 0; i < USB_HID_MAX_IFACES; i++) {
+        if (s_ifaces[i].in_use && s_ifaces[i].handle == handle) {
+            return &s_ifaces[i];
+        }
+    }
+    return NULL;
+}
+
+static bool key_already_present(const uint8_t keys[HID_KEYS_MAX], uint8_t key)
+{
+    for (int i = 0; i < HID_KEYS_MAX; i++) {
+        if (keys[i] == key) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void publish_keyboard_aggregate(void)
+{
+    uint8_t modifiers = 0;
+    uint8_t keys[HID_KEYS_MAX] = {0};
+    int next = 0;
+
+    for (int i = 0; i < USB_HID_MAX_IFACES; i++) {
+        const iface_t *it = &s_ifaces[i];
+        if (!it->in_use || it->proto != HID_PROTOCOL_KEYBOARD) {
+            continue;
+        }
+        modifiers |= it->modifiers;
+        for (int k = 0; k < HID_KEYS_MAX; k++) {
+            const uint8_t key = it->keys[k];
+            if (!key || key_already_present(keys, key)) {
+                continue;
+            }
+            if (next < HID_KEYS_MAX) {
+                keys[next++] = key;
+            }
+        }
+    }
+
+    input_state_set_keyboard(modifiers, keys);
+#if CONFIG_APP_LINK_SENDER
+    chip_link_send_keyboard(modifiers, keys);
+#endif
+}
+
+static uint8_t aggregate_mouse_buttons(void)
+{
+    uint8_t buttons = 0;
+    for (int i = 0; i < USB_HID_MAX_IFACES; i++) {
+        const iface_t *it = &s_ifaces[i];
+        if (it->in_use && it->proto == HID_PROTOCOL_MOUSE) {
+            buttons |= it->mouse_buttons;
+        }
+    }
+    return buttons;
+}
+
 /* ------------------------------------------------------------------ decoding */
 
-static void handle_keyboard(const uint8_t *data, size_t len)
+static void handle_keyboard(hid_host_device_handle_t dev, const uint8_t *data, size_t len)
 {
-    /*
-     * Boot protocol: data[0] modifiers, data[1] reserved, data[2..7] up to six keycodes.
-     *
-     * Keycodes 0x01..0x03 are ErrorRollOver / POSTFail / ErrorUndefined, not keys. Our BLE
-     * keyboard emits bursts of ErrorRollOver after every press (AGENTS.md 4.17) and without
-     * this filter the pad would get a phantom button each time. USB keyboards do the same
-     * thing when more keys are held than the report can carry, so the filter belongs here
-     * too rather than being a quirk of one device.
-     */
     if (len < 8) {
         return;
     }
 
     uint8_t keys[HID_KEYS_MAX];
     bool any_real = false;
+    bool was_rollover = false;
     for (int i = 0; i < HID_KEYS_MAX; i++) {
         uint8_t k = data[2 + i];
         if (k >= 0x01 && k <= 0x03) {
+            was_rollover = true;
             k = 0;
         }
         keys[i] = k;
-        if (k) {
-            any_real = true;
-        }
+        any_real |= k != 0;
+    }
+    if (!any_real && data[0] == 0 && was_rollover) {
+        return;
     }
 
-    /* A report made only of rollover codes says nothing about what is held; overwriting the
-     * state with zeros would drop a key that really is down. */
-    if (!any_real && data[0] == 0) {
-        bool was_rollover = false;
-        for (int i = 0; i < HID_KEYS_MAX; i++) {
-            if (data[2 + i] >= 0x01 && data[2 + i] <= 0x03) {
-                was_rollover = true;
-            }
-        }
-        if (was_rollover) {
-            return;
-        }
-    }
-
-    input_state_set_keyboard(data[0], keys);
+    iface_t *iface = find_iface(dev);
+    if (!iface) {
+        /* Defensive fallback for an unexpectedly untracked interface. */
+        input_state_set_keyboard(data[0], keys);
 #if CONFIG_APP_LINK_SENDER
-    chip_link_send_keyboard(data[0], keys);
+        chip_link_send_keyboard(data[0], keys);
 #endif
+        return;
+    }
+
+    iface->modifiers = data[0];
+    memcpy(iface->keys, keys, sizeof(iface->keys));
+    publish_keyboard_aggregate();
 }
 
 #if CONFIG_APP_USB_PASSTHROUGH && CONFIG_APP_LINK_SENDER
@@ -146,14 +199,8 @@ static bool hotkey_fired(const uint8_t *data)
 }
 #endif /* passthrough hotkey */
 
-static void handle_mouse(const uint8_t *data, size_t len)
+static void handle_mouse(hid_host_device_handle_t dev, const uint8_t *data, size_t len)
 {
-    /*
-     * Boot protocol: data[0] buttons, data[1] dx, data[2] dy, both int8, and data[3] is the
-     * wheel when the device sends it. Plenty of mice report more than the boot protocol
-     * promises even after SET_PROTOCOL(0) - a 16-bit variant is common - so the length
-     * decides how to read it, exactly as on the BLE side (AGENTS.md 4.10).
-     */
     if (len < 3) {
         return;
     }
@@ -173,9 +220,16 @@ static void handle_mouse(const uint8_t *data, size_t len)
         }
     }
 
-    input_state_accum_mouse(data[0], dx, dy, wheel);
+    iface_t *iface = find_iface(dev);
+    uint8_t buttons = data[0];
+    if (iface) {
+        iface->mouse_buttons = data[0];
+        buttons = aggregate_mouse_buttons();
+    }
+
+    input_state_accum_mouse(buttons, dx, dy, wheel);
 #if CONFIG_APP_LINK_SENDER
-    chip_link_send_mouse(data[0], dx, dy, wheel);
+    chip_link_send_mouse(buttons, dx, dy, wheel);
 #endif
 }
 
@@ -207,9 +261,9 @@ static void iface_event_cb(hid_host_device_handle_t dev, const hid_host_interfac
                 break; /* consumed - the combination itself must not reach the PC */
             }
 #endif
-            handle_keyboard(data, len);
+            handle_keyboard(dev, data, len);
         } else if (params.proto == HID_PROTOCOL_MOUSE) {
-            handle_mouse(data, len);
+            handle_mouse(dev, data, len);
         }
 
         /* One line per second at most, so a moving mouse cannot flood the console. */
@@ -238,17 +292,23 @@ static void iface_event_cb(hid_host_device_handle_t dev, const hid_host_interfac
         }
         /* Only clear the class when the LAST interface of that class went away - a combo
          * device or a second keyboard must not release the other one's keys. */
-        if (params.proto == HID_PROTOCOL_KEYBOARD && count_proto(HID_PROTOCOL_KEYBOARD) == 0) {
-            input_state_set_keyboard_present(false);
-#if CONFIG_APP_LINK_SENDER
-            chip_link_set_presence(count_proto(HID_PROTOCOL_MOUSE) > 0, false);
-#endif
-        } else if (params.proto == HID_PROTOCOL_MOUSE && count_proto(HID_PROTOCOL_MOUSE) == 0) {
-            input_state_set_mouse_present(false);
-#if CONFIG_APP_LINK_SENDER
-            chip_link_set_presence(false, count_proto(HID_PROTOCOL_KEYBOARD) > 0);
-#endif
+        if (params.proto == HID_PROTOCOL_KEYBOARD) {
+            if (count_proto(HID_PROTOCOL_KEYBOARD) == 0) {
+                input_state_set_keyboard_present(false);
+            } else {
+                publish_keyboard_aggregate();
+            }
+        } else if (params.proto == HID_PROTOCOL_MOUSE) {
+            if (count_proto(HID_PROTOCOL_MOUSE) == 0) {
+                input_state_set_mouse_present(false);
+            } else {
+                input_state_accum_mouse(aggregate_mouse_buttons(), 0, 0, 0);
+            }
         }
+#if CONFIG_APP_LINK_SENDER
+        chip_link_set_presence(count_proto(HID_PROTOCOL_MOUSE) > 0,
+                               count_proto(HID_PROTOCOL_KEYBOARD) > 0);
+#endif
         hid_host_device_close(dev);
         break;
 
@@ -314,6 +374,9 @@ static void driver_event_cb(hid_host_device_handle_t dev, const hid_host_driver_
             s_ifaces[i].in_use = true;
             s_ifaces[i].handle = dev;
             s_ifaces[i].proto = params.proto;
+            s_ifaces[i].modifiers = 0;
+            memset(s_ifaces[i].keys, 0, sizeof(s_ifaces[i].keys));
+            s_ifaces[i].mouse_buttons = 0;
             s_open_count++;
             tracked = true;
             break;
