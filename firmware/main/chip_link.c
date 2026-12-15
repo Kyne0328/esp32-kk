@@ -486,19 +486,20 @@ static void receiver_task(void *arg)
                         syncs++;
                         /* Read the rest of the frame and check the CRC, so that a random
                          * 0xA5 0x5A in noise cannot be mistaken for our peer. */
-                        uint8_t hdr[2];
-                        if (uart_read_bytes(CONFIG_APP_LINK_UART_PORT, hdr, 2,
-                                            pdMS_TO_TICKS(20)) == 2 &&
-                            hdr[1] <= LINK_PAYLOAD_MAX) {
+                        uint8_t hdr[3]; /* type, sequence, length */
+                        if (uart_read_bytes(CONFIG_APP_LINK_UART_PORT, hdr, 3,
+                                            pdMS_TO_TICKS(20)) == 3 &&
+                            hdr[2] <= LINK_PAYLOAD_MAX) {
                             uint8_t body[LINK_PAYLOAD_MAX + 1];
-                            int need = hdr[1] + 1;
+                            int need = hdr[2] + 1;
                             if (uart_read_bytes(CONFIG_APP_LINK_UART_PORT, body, need,
                                                 pdMS_TO_TICKS(20)) == need) {
-                                uint8_t chk[LINK_PAYLOAD_MAX + 2];
+                                uint8_t chk[LINK_PAYLOAD_MAX + 3];
                                 chk[0] = hdr[0];
                                 chk[1] = hdr[1];
-                                memcpy(&chk[2], body, hdr[1]);
-                                if (crc8(chk, (size_t)hdr[1] + 2) == body[hdr[1]]) {
+                                chk[2] = hdr[2];
+                                memcpy(&chk[3], body, hdr[2]);
+                                if (crc8(chk, (size_t)hdr[2] + 3) == body[hdr[2]]) {
                                     frames++;
                                 }
                             }
@@ -530,8 +531,8 @@ static void receiver_task(void *arg)
     /* Byte-wise state machine. Deliberately not uart_read_bytes() into a big buffer with
      * memchr for the sync word: at 66 frames/s the cost is irrelevant, and resynchronising
      * mid-stream after boot chatter is much easier to get right one byte at a time. */
-    enum { WAIT_S0, WAIT_S1, WAIT_TYPE, WAIT_LEN, WAIT_PAYLOAD, WAIT_CRC } state = WAIT_S0;
-    uint8_t type = 0, len = 0, got = 0;
+    enum { WAIT_S0, WAIT_S1, WAIT_TYPE, WAIT_SEQ, WAIT_LEN, WAIT_PAYLOAD, WAIT_CRC } state = WAIT_S0;
+    uint8_t type = 0, seq = 0, len = 0, got = 0;
     uint8_t payload[LINK_PAYLOAD_MAX];
     bool peer_was_alive = false;
     int64_t last_stat_us = esp_timer_get_time();
@@ -551,6 +552,10 @@ static void receiver_task(void *arg)
                 break;
             case WAIT_TYPE:
                 type = b;
+                state = WAIT_SEQ;
+                break;
+            case WAIT_SEQ:
+                seq = b;
                 state = WAIT_LEN;
                 break;
             case WAIT_LEN:
@@ -569,12 +574,13 @@ static void receiver_task(void *arg)
                 }
                 break;
             case WAIT_CRC: {
-                uint8_t check[LINK_PAYLOAD_MAX + 2];
+                uint8_t check[LINK_PAYLOAD_MAX + 3];
                 check[0] = type;
-                check[1] = len;
-                memcpy(&check[2], payload, len);
-                if (crc8(check, (size_t)len + 2) == b) {
-                    handle_frame(type, payload, len);
+                check[1] = seq;
+                check[2] = len;
+                memcpy(&check[3], payload, len);
+                if (crc8(check, (size_t)len + 3) == b) {
+                    handle_frame(seq, type, payload, len);
                 } else {
                     s_crc_errors++;
                 }
@@ -600,8 +606,9 @@ static void receiver_task(void *arg)
         int64_t now = esp_timer_get_time();
         if (now - last_stat_us >= 10 * 1000 * 1000) {
             if (s_rx_frames != stat_frames) {
-                ESP_LOGI(TAG, "received %" PRIu32 " frames (CRC errors %" PRIu32 ")",
-                         s_rx_frames, s_crc_errors);
+                ESP_LOGI(TAG, "received %" PRIu32 " frames (CRC errors %" PRIu32
+                              ", sequence-gap events %" PRIu32 ")",
+                         s_rx_frames, s_crc_errors, s_seq_gap_events);
                 stat_frames = s_rx_frames;
             }
             last_stat_us = now;
