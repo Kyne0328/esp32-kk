@@ -116,7 +116,11 @@ static const char *s_strings[] = {
 
 /* --------------------------------------------------------------- report state */
 
+/* s_report is the DMA/USB transfer buffer. s_last_report tracks only a report that TinyUSB
+ * actually accepted for transmission; keeping them separate prevents a failed queue attempt
+ * from being mistaken for a successfully delivered state on the next mapper tick. */
 static uint8_t s_report[XINPUT_IN_REPORT_LEN];
+static uint8_t s_last_report[XINPUT_IN_REPORT_LEN];
 static uint8_t s_out_buf[XINPUT_EP_SIZE];
 static bool s_mounted;
 static uint8_t s_rumble_left;
@@ -392,15 +396,19 @@ bool usb_pad_send(const gamepad_state_t *state)
 
     /* Bytes 14..19 stay zero, as on the real pad. */
 
-    if (memcmp(r, s_report, sizeof(r)) == 0) {
-        return true; /* nothing changed - do not spend bus bandwidth on it */
+    if (memcmp(r, s_last_report, sizeof(r)) == 0) {
+        return true; /* nothing changed since the last successfully queued report */
     }
     if (usbd_edpt_busy(0, XINPUT_EP_IN)) {
         return false; /* previous report still in flight; the next tick will carry this one */
     }
 
     memcpy(s_report, r, sizeof(r));
-    return usbd_edpt_xfer(0, XINPUT_EP_IN, s_report, sizeof(s_report), false);
+    if (!usbd_edpt_xfer(0, XINPUT_EP_IN, s_report, sizeof(s_report), false)) {
+        return false;
+    }
+    memcpy(s_last_report, r, sizeof(r));
+    return true;
 }
 
 /* ----------------------------------------------------------------------- start */
@@ -631,8 +639,11 @@ bool usb_pad_send_passthrough(const hid_input_state_t *state)
      * cumulative and loses nothing by being a tick late.
      */
     if (s_pt_kbd_dirty) {
+        if (!tud_hid_keyboard_report(PT_REPORT_ID_KBD, s_pt_mods, s_pt_keys)) {
+            return false;
+        }
         s_pt_kbd_dirty = false;
-        return tud_hid_keyboard_report(PT_REPORT_ID_KBD, s_pt_mods, s_pt_keys);
+        return true;
     }
 
     static uint8_t last_buttons;
@@ -640,11 +651,11 @@ bool usb_pad_send_passthrough(const hid_input_state_t *state)
         const int8_t dx = clamp8(s_pt_dx);
         const int8_t dy = clamp8(s_pt_dy);
         const int8_t wheel = clamp8(s_pt_wheel);
-        last_buttons = s_pt_buttons;
         if (!tud_hid_mouse_report(PT_REPORT_ID_MOUSE, s_pt_buttons, dx, dy, wheel, 0)) {
             return false;
         }
-        /* Subtract only what was actually sent; a clamped remainder rides the next tick. */
+        last_buttons = s_pt_buttons;
+        /* Subtract only what was actually queued; a clamped remainder rides the next tick. */
         s_pt_dx -= dx;
         s_pt_dy -= dy;
         s_pt_wheel -= wheel;
