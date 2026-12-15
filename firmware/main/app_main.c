@@ -32,7 +32,8 @@
 #include "ble_gamepad.h"
 #endif
 #if !CONFIG_APP_GAMEPAD_SELFTEST && \
-    ((CONFIG_APP_ENABLE_HID_HOST && CONFIG_APP_ENABLE_GAMEPAD) || CONFIG_APP_USB_PAD)
+    ((CONFIG_APP_ENABLE_HID_HOST || CONFIG_APP_USB_HID_HOST) && \
+     (CONFIG_APP_ENABLE_GAMEPAD || CONFIG_APP_USB_PAD))
 #include "input_mapper.h"
 #endif
 #if CONFIG_APP_ROLE_FAKE_KEYBOARD
@@ -52,6 +53,16 @@
 #endif
 
 static const char *TAG = "bridge";
+
+#if CONFIG_APP_ENABLE_GAMEPAD && CONFIG_APP_USB_PAD
+#error "Select exactly one pad transport: BLE gamepad or USB XInput pad"
+#endif
+#if CONFIG_APP_ENABLE_HID_HOST && CONFIG_APP_USB_HID_HOST
+#error "Select exactly one input host transport: BLE HID host or USB HID host"
+#endif
+#if CONFIG_APP_USB_PAD && CONFIG_APP_USB_HID_HOST
+#error "ESP32-S3 has one USB-OTG peripheral; USB host and USB device roles need separate chips"
+#endif
 
 static void log_boot_banner(void)
 {
@@ -181,7 +192,8 @@ void app_main(void)
  * over the same report.
  */
 #if !CONFIG_APP_GAMEPAD_SELFTEST && \
-    ((CONFIG_APP_ENABLE_HID_HOST && CONFIG_APP_ENABLE_GAMEPAD) || CONFIG_APP_USB_PAD)
+    ((CONFIG_APP_ENABLE_HID_HOST || CONFIG_APP_USB_HID_HOST) && \
+     (CONFIG_APP_ENABLE_GAMEPAD || CONFIG_APP_USB_PAD))
     ESP_ERROR_CHECK(input_mapper_start());
 #elif CONFIG_APP_GAMEPAD_SELFTEST
     ESP_LOGW(TAG, "pad selftest enabled - input mapping is INACTIVE");
