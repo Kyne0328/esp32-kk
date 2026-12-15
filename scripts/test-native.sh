@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+out="$root/.native-test-input-curve"
+cc -std=c11 -Wall -Wextra -Werror -I"$root/firmware/main" \
+  "$root/firmware/main/input_curve.c" "$root/tests/test_input_curve.c" -o "$out"
+"$out"
+rm -f "$out"
