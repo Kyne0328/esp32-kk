@@ -371,6 +371,16 @@ async fn connect_bridge(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<BridgeInfo, String> {
+    /* A device-picker reconnect must not leave the previous peripheral subscribed in the
+     * background. Invalidate its notification task before establishing the new session. */
+    state.session.fetch_add(1, Ordering::SeqCst);
+    if let Some(old) = state.connection.lock().await.take() {
+        let _ = old.peripheral.unsubscribe(&old.telemetry).await;
+        if old.peripheral.is_connected().await.unwrap_or(false) {
+            let _ = old.peripheral.disconnect().await;
+        }
+    }
+
     let peripheral = state
         .devices
         .lock()
