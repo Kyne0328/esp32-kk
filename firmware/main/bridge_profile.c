@@ -8,7 +8,6 @@
 
 #define KEY_E     0x08
 #define KEY_F     0x09
-#define KEY_P     0x13
 #define KEY_Q     0x14
 #define KEY_R     0x15
 #define KEY_ESC   0x29
