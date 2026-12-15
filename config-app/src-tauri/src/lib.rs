@@ -430,6 +430,7 @@ async fn connect_bridge(
 
     let session = state.session.clone();
     let connection_slot = state.connection.clone();
+    let event_app = app.clone();
     tokio::spawn(async move {
         while let Some(notification) = notifications.next().await {
             if session.load(Ordering::SeqCst) != session_id {
@@ -437,14 +438,14 @@ async fn connect_bridge(
             }
             if notification.uuid == TELEMETRY_UUID {
                 if let Ok(telemetry) = decode_telemetry(&notification.value) {
-                    let _ = app.emit("bridge-telemetry", telemetry);
+                    let _ = event_app.emit("bridge-telemetry", telemetry);
                 }
             }
         }
 
         if session.load(Ordering::SeqCst) == session_id {
             *connection_slot.lock().await = None;
-            let _ = app.emit("bridge-disconnected", ());
+            let _ = event_app.emit("bridge-disconnected", ());
         }
     });
 
@@ -469,7 +470,7 @@ async fn disconnect_bridge(app: AppHandle, state: State<'_, AppState>) -> Result
                 .map_err(|err| format!("cannot disconnect bridge: {err}"))?;
         }
     }
-    let _ = app.emit("bridge-disconnected", ());
+    let _ = event_app.emit("bridge-disconnected", ());
     Ok(())
 }
 
