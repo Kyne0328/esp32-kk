@@ -226,7 +226,7 @@ menu "HID bridge (application configuration)"
         range 115200 3000000
         default 921600
         help
-            921600 puts a 10-byte mouse frame on the wire in ~108 us. Raising it further
+            921600 puts a 11-byte mouse frame on the wire in ~119 us. Raising it further
             buys nothing measurable; lower it first if the link ever shows CRC errors.
 
     config APP_LINK_PEER_TIMEOUT_MS
