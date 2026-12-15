@@ -470,7 +470,7 @@ async fn disconnect_bridge(app: AppHandle, state: State<'_, AppState>) -> Result
                 .map_err(|err| format!("cannot disconnect bridge: {err}"))?;
         }
     }
-    let _ = event_app.emit("bridge-disconnected", ());
+    let _ = app.emit("bridge-disconnected", ());
     Ok(())
 }
 
