@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-capability",
+  "description": "Local desktop controls for the KBM XInput configuration window",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}
