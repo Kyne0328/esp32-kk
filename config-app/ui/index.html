@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <title>KBM XInput Control</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Primary navigation">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true"><span></span><span></span></div>
+        <div>
+          <strong>KBM XInput</strong>
+          <small>Bridge Control</small>
+        </div>
+      </div>
+
+      <button id="connection-card" class="connection-card" type="button">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span class="connection-copy">
+          <strong id="connection-title">Bridge offline</strong>
+          <small id="connection-subtitle">Select to connect over BLE</small>
+        </span>
+        <span class="chevron" aria-hidden="true">›</span>
+      </button>
+
+      <nav class="nav-list">
+        <button class="nav-item is-active" data-view="movement" type="button">
+          <span class="nav-glyph" aria-hidden="true">↗</span>
+          <span>Movement</span>
+        </button>
+        <button class="nav-item" data-view="aim" type="button">
+          <span class="nav-glyph" aria-hidden="true">◎</span>
+          <span>Aim</span>
+        </button>
+        <button class="nav-item" data-view="mappings" type="button">
+          <span class="nav-glyph" aria-hidden="true">⌘</span>
+          <span>Mappings</span>
+        </button>
+        <button class="nav-item" data-view="diagnostics" type="button">
+          <span class="nav-glyph" aria-hidden="true">⌁</span>
+          <span>Diagnostics</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <span id="firmware-label">Firmware —</span>
+        <span id="protocol-label">BLE protocol —</span>
+      </div>
+    </aside>
+
+    <main class="workspace">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">Active tuning profile</p>
+          <div class="profile-switcher" role="tablist" aria-label="Profiles">
+            <button class="profile-tab" data-profile="0" role="tab" type="button">Raw</button>
+            <button class="profile-tab is-selected" data-profile="1" role="tab" type="button">FPS</button>
+            <button class="profile-tab" data-profile="2" role="tab" type="button">Precision</button>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <span id="live-state" class="live-state">Not connected</span>
+          <button id="activate-profile" class="button button-secondary" type="button" disabled>Use profile</button>
+          <button id="save-profile" class="button button-primary" type="button" disabled>Save to device</button>
+        </div>
+      </header>
+
+      <div id="offline-banner" class="banner">
+        <div>
+          <strong>Connect your s3pad over Bluetooth LE</strong>
+          <span>USB XInput stays connected while this app changes settings.</span>
+        </div>
+        <button id="banner-connect" class="button button-primary" type="button">Find bridge</button>
+      </div>
+
+      <section id="view-movement" class="view is-visible" aria-labelledby="movement-title">
+        <div class="view-heading">
+          <div>
+            <p class="eyebrow">Left stick</p>
+            <h1 id="movement-title">Movement response</h1>
+            <p>Shape digital WASD into a short, predictable analog-stick motion.</p>
+          </div>
+          <button id="reset-profile" class="text-button" type="button" disabled>Reset this profile</button>
+        </div>
+
+        <div class="grid two-column">
+          <article class="panel feature-panel">
+            <div class="panel-heading">
+              <div>
+                <span class="panel-kicker">WASD shaping</span>
+                <h2>Analog transition</h2>
+              </div>
+              <label class="switch">
+                <input id="wasd-smoothing" type="checkbox" />
+                <span class="switch-track" aria-hidden="true"></span>
+                <span class="sr-only">Enable WASD smoothing</span>
+              </label>
+            </div>
+
+            <label class="control-row" for="wasd-attack">
+              <span>
+                <strong>Attack</strong>
+                <small>Time from center to the new stick target</small>
+              </span>
+              <output id="wasd-attack-value" for="wasd-attack">20 ms</output>
+            </label>
+            <input id="wasd-attack" class="range" type="range" min="0" max="100" step="1" value="20" />
+
+            <label class="control-row" for="wasd-release">
+              <span>
+                <strong>Release</strong>
+                <small>Return speed when an axis is released</small>
+              </span>
+              <output id="wasd-release-value" for="wasd-release">10 ms</output>
+            </label>
+            <input id="wasd-release" class="range" type="range" min="0" max="100" step="1" value="10" />
+
+            <label class="control-row" for="walk-percent">
+              <span>
+                <strong>Walk modifier</strong>
+                <small>Left Alt + WASD maximum stick magnitude</small>
+              </span>
+              <output id="walk-percent-value" for="walk-percent">45%</output>
+            </label>
+            <input id="walk-percent" class="range" type="range" min="1" max="100" step="1" value="45" />
+          </article>
+
+          <article class="panel stick-panel">
+            <div class="panel-heading">
+              <div>
+                <span class="panel-kicker">Live output</span>
+                <h2>Left stick</h2>
+              </div>
+              <span id="left-stick-readout" class="mono-value">0, 0</span>
+            </div>
+            <div class="stick-stage">
+              <div class="stick-ring">
+                <span class="axis axis-x" aria-hidden="true"></span>
+                <span class="axis axis-y" aria-hidden="true"></span>
+                <span id="left-stick-dot" class="stick-dot"></span>
+              </div>
+            </div>
+            <div class="stick-legend">
+              <span>Normalized diagonals</span>
+              <span>Exact zero on release</span>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section id="view-aim" class="view" aria-labelledby="aim-title">
+        <div class="view-heading">
+          <div>
+            <p class="eyebrow">Right stick</p>
+            <h1 id="aim-title">Aim response</h1>
+            <p>Tune mouse speed, smoothing, response shape and ADS without recompiling firmware.</p>
+          </div>
+        </div>
+
+        <div class="grid aim-grid">
+          <article class="panel">
+            <span class="panel-kicker">Mouse scaling</span>
+            <h2>Speed & smoothing</h2>
+
+            <label class="control-row" for="mouse-scale">
+              <span>
+                <strong>Sensitivity divisor</strong>
+                <small>Higher values make the virtual stick slower</small>
+              </span>
+              <output id="mouse-scale-value" for="mouse-scale">64</output>
+            </label>
+            <input id="mouse-scale" class="range" type="range" min="1" max="256" step="1" value="64" />
+            <p id="mouse-scale-hint" class="field-hint">Full stick at ~25,600 counts/s</p>
+
+            <label class="control-row" for="mouse-smoothing">
+              <span>
+                <strong>EMA smoothing</strong>
+                <small>0 ms is raw; more smoothing reduces small jumps</small>
+              </span>
+              <output id="mouse-smoothing-value" for="mouse-smoothing">50 ms</output>
+            </label>
+            <input id="mouse-smoothing" class="range" type="range" min="0" max="200" step="1" value="50" />
+          </article>
+
+          <article class="panel curve-panel">
+            <div class="panel-heading">
+              <div>
+                <span class="panel-kicker">Radial response</span>
+                <h2>Response curve</h2>
+              </div>
+              <output id="curve-value" for="curve-strength" class="mono-value">30%</output>
+            </div>
+            <svg class="curve-chart" viewBox="0 0 320 190" role="img" aria-label="Current right-stick response curve">
+              <path class="chart-grid" d="M20 20V170H300 M20 95H300 M160 20V170" />
+              <path id="curve-path" class="curve-path" d="" />
+              <circle id="curve-live-dot" class="curve-live-dot" cx="20" cy="170" r="5" />
+              <text x="20" y="186">0</text>
+              <text x="276" y="186">input</text>
+              <text x="2" y="24">100</text>
+            </svg>
+            <input id="curve-strength" class="range" type="range" min="0" max="100" step="1" value="30" />
+          </article>
+
+          <article class="panel">
+            <span class="panel-kicker">Right mouse button</span>
+            <h2>ADS sensitivity</h2>
+
+            <label class="control-row" for="ads-percent">
+              <span>
+                <strong>ADS scale</strong>
+                <small>Right-stick output while RMB is held</small>
+              </span>
+              <output id="ads-percent-value" for="ads-percent">65%</output>
+            </label>
+            <input id="ads-percent" class="range" type="range" min="1" max="100" step="1" value="65" />
+
+            <label class="control-row" for="ads-blend">
+              <span>
+                <strong>Blend time</strong>
+                <small>Softens the sensitivity change entering/leaving ADS</small>
+              </span>
+              <output id="ads-blend-value" for="ads-blend">20 ms</output>
+            </label>
+            <input id="ads-blend" class="range" type="range" min="0" max="100" step="1" value="20" />
+          </article>
+        </div>
+      </section>
+
+      <section id="view-mappings" class="view" aria-labelledby="mappings-title">
+        <div class="view-heading">
+          <div>
+            <p class="eyebrow">Virtual controller</p>
+            <h1 id="mappings-title">Input mappings</h1>
+            <p>Assign keyboard and mouse inputs to the controller controls the mapper already exposes.</p>
+          </div>
+        </div>
+
+        <div class="grid mappings-layout">
+          <article class="panel">
+            <span class="panel-kicker">Buttons</span>
+            <h2>Keyboard & mouse</h2>
+            <div id="mapping-list" class="mapping-list"></div>
+          </article>
+
+          <article class="panel">
+            <span class="panel-kicker">Scroll wheel</span>
+            <h2>Wheel pulses</h2>
+            <div class="select-row">
+              <label for="wheel-up">Wheel up</label>
+              <select id="wheel-up"></select>
+            </div>
+            <div class="select-row">
+              <label for="wheel-down">Wheel down</label>
+              <select id="wheel-down"></select>
+            </div>
+
+            <label class="control-row" for="wheel-pulse">
+              <span>
+                <strong>Pulse duration</strong>
+                <small>How long the virtual control remains pressed</small>
+              </span>
+              <output id="wheel-pulse-value" for="wheel-pulse">30 ms</output>
+            </label>
+            <input id="wheel-pulse" class="range" type="range" min="1" max="150" step="1" value="30" />
+          </article>
+        </div>
+      </section>
+
+      <section id="view-diagnostics" class="view" aria-labelledby="diagnostics-title">
+        <div class="view-heading">
+          <div>
+            <p class="eyebrow">Live telemetry</p>
+            <h1 id="diagnostics-title">Diagnostics</h1>
+            <p>Configuration telemetry runs at a low BLE rate and does not replace the 1 kHz USB controller path.</p>
+          </div>
+        </div>
+
+        <div class="metrics">
+          <div class="metric"><span>Raw mouse X</span><strong id="metric-raw-x">0</strong></div>
+          <div class="metric"><span>Raw mouse Y</span><strong id="metric-raw-y">0</strong></div>
+          <div class="metric"><span>Filtered X</span><strong id="metric-ema-x">0</strong></div>
+          <div class="metric"><span>Filtered Y</span><strong id="metric-ema-y">0</strong></div>
+          <div class="metric"><span>ADS scale</span><strong id="metric-ads">100%</strong></div>
+          <div class="metric"><span>Saturation</span><strong id="metric-saturation">No</strong></div>
+        </div>
+
+        <div class="grid two-column diagnostics-grid">
+          <article class="panel stick-panel compact">
+            <div class="panel-heading">
+              <div><span class="panel-kicker">LX / LY</span><h2>Left stick</h2></div>
+              <span id="diag-left-readout" class="mono-value">0, 0</span>
+            </div>
+            <div class="stick-stage">
+              <div class="stick-ring">
+                <span class="axis axis-x"></span><span class="axis axis-y"></span>
+                <span id="diag-left-dot" class="stick-dot"></span>
+              </div>
+            </div>
+          </article>
+
+          <article class="panel stick-panel compact">
+            <div class="panel-heading">
+              <div><span class="panel-kicker">RX / RY</span><h2>Right stick</h2></div>
+              <span id="diag-right-readout" class="mono-value">0, 0</span>
+            </div>
+            <div class="stick-stage">
+              <div class="stick-ring">
+                <span class="axis axis-x"></span><span class="axis axis-y"></span>
+                <span id="diag-right-dot" class="stick-dot"></span>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <article class="panel protocol-panel">
+          <div>
+            <span class="panel-kicker">Transport</span>
+            <h2>BLE settings link</h2>
+          </div>
+          <dl>
+            <div><dt>Telemetry rate</dt><dd id="diag-telemetry-rate">—</dd></div>
+            <div><dt>Protocol</dt><dd id="diag-protocol">—</dd></div>
+            <div><dt>Profile schema</dt><dd id="diag-schema">—</dd></div>
+            <div><dt>USB controller</dt><dd>Independent / remains connected</dd></div>
+          </dl>
+        </article>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="device-dialog" class="device-dialog">
+    <form method="dialog" class="dialog-shell">
+      <div class="dialog-heading">
+        <div>
+          <p class="eyebrow">Bluetooth LE</p>
+          <h2>Find your bridge</h2>
+          <p>The app scans only for the KBM XInput configuration service.</p>
+        </div>
+        <button class="icon-button" value="cancel" aria-label="Close device picker" type="submit">×</button>
+      </div>
+
+      <div id="scan-state" class="scan-state">
+        <span class="spinner" aria-hidden="true"></span>
+        <span>Scanning nearby BLE devices…</span>
+      </div>
+      <div id="device-list" class="device-list"></div>
+
+      <div class="dialog-actions">
+        <button id="rescan-button" class="button button-secondary" type="button">Scan again</button>
+        <button class="button button-ghost" value="cancel" type="submit">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="./app.js"></script>
+</body>
+</html>
