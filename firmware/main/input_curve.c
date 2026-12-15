@@ -138,7 +138,7 @@ void input_wasd_target(bool left, bool right, bool up, bool down, int16_t max_ma
 
     if (xdir && ydir) {
         /* 181/256 ~= 1/sqrt(2), avoiding floating point in the 1 kHz path. */
-        magnitude = magnitude * 181 / 256;
+        magnitude = (magnitude * 181 + 128) / 256;
     }
 
     *out_x = (int16_t)(xdir * magnitude);
