@@ -7,10 +7,10 @@
  *   H2  (sender)   : BLE central for the mouse          -> UART -> S3
  *   S3  (receiver) : BLE central for the keyboard + BLE peripheral pad for the PC
  *
- * Why UART and not SPI. A mouse frame is 10 bytes; at 921600 baud that is ~108 us on the
+ * Why UART and not SPI. A mouse frame is 11 bytes; at 921600 baud that is ~119 us on the
  * wire, against a 15 ms BLE connection interval - four orders of magnitude apart, so the
  * transport is not the latency term. SPI would add a master that has to poll, or a
- * handshake line, to carry the same 10 bytes; the events here are asynchronous and tiny,
+ * handshake line, to carry the same 11 bytes; the events here are asynchronous and tiny,
  * which is exactly what a UART is for. The gain of this split is radio time, not baud.
  *
  * The link is deliberately one-directional. The receiver never needs to talk back: it owns
