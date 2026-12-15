@@ -154,10 +154,16 @@ fn decode_info(data: &[u8]) -> Result<BridgeInfo, String> {
 
 fn decode_profile(settings: &[u8], bindings: &[u8]) -> Result<ProfileConfig, String> {
     if settings.len() != 20 {
-        return Err(format!("settings response is {} bytes, expected 20", settings.len()));
+        return Err(format!(
+            "settings response is {} bytes, expected 20",
+            settings.len()
+        ));
     }
     if bindings.len() != 15 {
-        return Err(format!("bindings response is {} bytes, expected 15", bindings.len()));
+        return Err(format!(
+            "bindings response is {} bytes, expected 15",
+            bindings.len()
+        ));
     }
     if settings[0] != bindings[0] {
         return Err("settings and bindings refer to different profiles".to_string());
@@ -278,7 +284,11 @@ async fn read_info_from(connection: &BleConnection) -> Result<BridgeInfo, String
     Ok(info)
 }
 
-async fn send_control(connection: &BleConnection, command: u8, arg: Option<u8>) -> Result<(), String> {
+async fn send_control(
+    connection: &BleConnection,
+    command: u8,
+    arg: Option<u8>,
+) -> Result<(), String> {
     let payload = match arg {
         Some(value) => vec![command, value],
         None => vec![command],
@@ -437,13 +447,11 @@ async fn disconnect_bridge(app: AppHandle, state: State<'_, AppState>) -> Result
     state.session.fetch_add(1, Ordering::SeqCst);
     let connection = state.connection.lock().await.take();
     if let Some(connection) = connection {
-        let _ = connection.peripheral.unsubscribe(&connection.telemetry).await;
-        if connection
+        let _ = connection
             .peripheral
-            .is_connected()
-            .await
-            .unwrap_or(false)
-        {
+            .unsubscribe(&connection.telemetry)
+            .await;
+        if connection.peripheral.is_connected().await.unwrap_or(false) {
             connection
                 .peripheral
                 .disconnect()
