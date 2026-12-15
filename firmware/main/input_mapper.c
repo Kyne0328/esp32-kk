@@ -393,12 +393,6 @@ static void mapper_task(void *arg)
 
 esp_err_t input_mapper_start(void)
 {
-    esp_err_t err = bridge_profiles_init();
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "profile storage unavailable: %s; continuing with defaults",
-                 esp_err_to_name(err));
-    }
-
     if (xTaskCreate(mapper_task, "mapper", 4096, NULL, 5, NULL) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
