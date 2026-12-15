@@ -7,9 +7,14 @@ set(reqs esp_hid nvs_flash esp_timer esp_driver_gpio esp_driver_uart)
 
 # The BLE stack is only linked when a BLE role is on, so a USB-only build does not pay for
 # NimBLE (~60 kB of heap and a lot of flash).
-if(CONFIG_APP_ENABLE_HID_HOST OR CONFIG_APP_ENABLE_GAMEPAD OR CONFIG_APP_ROLE_FAKE_KEYBOARD)
+if(CONFIG_APP_ENABLE_HID_HOST OR CONFIG_APP_ENABLE_GAMEPAD OR CONFIG_APP_ROLE_FAKE_KEYBOARD OR
+   CONFIG_APP_BLE_CONFIG)
     list(APPEND srcs "ble_stack.c")
     list(APPEND reqs bt)
+endif()
+
+if(CONFIG_APP_BLE_CONFIG)
+    list(APPEND srcs "ble_config.c")
 endif()
 
 if(CONFIG_APP_ENABLE_HID_HOST)
