@@ -270,6 +270,13 @@ static void mapper_task(void *arg)
         IO_TAKE_STATE(&in);
 
         if (IO_SERVICE_MODE()) {
+#if CONFIG_APP_BLE_CONFIG
+            ble_config_telemetry_t telemetry = {
+                .passthrough = true,
+                .ads_percent = 100,
+            };
+            ble_config_set_telemetry(&telemetry);
+#endif
             IO_PASSTHROUGH_SEND(&in);
             continue;
         }
