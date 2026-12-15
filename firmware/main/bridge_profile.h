@@ -11,7 +11,7 @@ extern "C" {
 
 #define BRIDGE_PROFILE_COUNT 3
 #define BRIDGE_BINDING_COUNT 14
-#define BRIDGE_PROFILE_VERSION 2
+#define BRIDGE_PROFILE_VERSION 3
 
 typedef enum {
     BRIDGE_BIND_KEY = 1,
@@ -22,7 +22,7 @@ typedef enum {
 typedef struct {
     uint8_t kind;
     uint8_t code;          /* HID keycode, modifier bit mask, or mouse button bit mask */
-    uint8_t target_button; /* 1..12 */
+    uint8_t target_button; /* 0 disables, 1..12 selects the virtual controller control */
     uint8_t reserved;
 } bridge_binding_t;
 
@@ -34,6 +34,7 @@ typedef struct {
     uint16_t wasd_release_ms;
     uint8_t walk_percent;
 
+    uint16_t mouse_scale_div;
     uint16_t mouse_smoothing_ms;
     uint8_t mouse_curve_strength; /* 0 linear .. 100 quadratic */
     uint8_t ads_percent;
@@ -47,10 +48,23 @@ typedef struct {
 } bridge_profile_t;
 
 esp_err_t bridge_profiles_init(void);
-const bridge_profile_t *bridge_profile_active(void);
+
+/* Snapshot APIs are safe while the BLE configuration service updates profiles live. */
+esp_err_t bridge_profile_get(uint8_t index, bridge_profile_t *out);
+esp_err_t bridge_profile_get_active(bridge_profile_t *out);
 uint8_t bridge_profile_active_index(void);
+
+/* Runtime edits take effect immediately but are not persistent until bridge_profiles_save(). */
+esp_err_t bridge_profile_set(uint8_t index, const bridge_profile_t *profile);
+esp_err_t bridge_profile_reset(uint8_t index);
+esp_err_t bridge_profiles_reset_all(void);
+
+/* Profile selection is persisted independently so switching profiles does not accidentally
+ * save unsaved live tuning. */
 esp_err_t bridge_profile_set_active(uint8_t index);
 esp_err_t bridge_profile_cycle(void);
+
+/* Persist all profile values and the selected profile to NVS. */
 esp_err_t bridge_profiles_save(void);
 
 #ifdef __cplusplus
