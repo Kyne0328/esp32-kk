@@ -135,6 +135,39 @@
             <input id="walk-percent" class="range" type="range" min="1" max="100" step="1" value="45" />
           </article>
 
+          <article class="panel steering-panel">
+            <div class="panel-heading">
+              <div>
+                <span class="panel-kicker">Motion engine · BLE protocol v2</span>
+                <h3>Steering dynamics</h3>
+              </div>
+              <span id="motion-support" class="field-hint">Connect a compatible bridge</span>
+            </div>
+            <div class="select-row motion-model-row">
+              <label for="wasd-model">Model</label>
+              <select id="wasd-model" class="motion-v2" disabled>
+                <option value="0">Timed arc</option>
+                <option value="1">Spring + speed limit</option>
+              </select>
+            </div>
+            <p class="field-hint">Timed arc follows a fixed transition duration; spring steering uses speed limits and continuous response. Both preserve WASD intent without injecting random motion.</p>
+            <div id="arc-tuning" class="tuning-stack">
+              <label class="control-row" for="wasd-turn"><span><strong>Turn duration</strong><small>W → W+D, diagonal to cardinal</small></span><output id="wasd-turn-value" for="wasd-turn">90 ms</output></label>
+              <input class="range motion-v2" id="wasd-turn" type="range" min="0" max="320" step="5" value="90" disabled />
+              <label class="control-row" for="wasd-ease"><span><strong>Acceleration / deceleration</strong><small>0% linear · 100% smoothstep</small></span><output id="wasd-ease-value" for="wasd-ease">100%</output></label>
+              <input class="range motion-v2" id="wasd-ease" type="range" min="0" max="100" step="5" value="100" disabled />
+            </div>
+            <div id="spring-tuning" class="tuning-stack" hidden>
+              <label class="control-row" for="rotation-rate"><span><strong>Maximum turning rate</strong><small>Angular speed cap</small></span><output id="rotation-rate-value" for="rotation-rate">540°/s</output></label>
+              <input class="range motion-v2" id="rotation-rate" type="range" min="90" max="1440" step="30" value="540" disabled />
+              <label class="control-row" for="spring-response"><span><strong>Steering acceleration</strong><small>Response time for speed changes</small></span><output id="spring-response-value" for="spring-response">90 ms</output></label>
+              <input class="range motion-v2" id="spring-response" type="range" min="15" max="240" step="5" value="90" disabled />
+              <label class="control-row" for="radial-speed"><span><strong>Maximum radial speed</strong><small>Outward and return speed</small></span><output id="radial-speed-value" for="radial-speed">6.0×/s</output></label>
+              <input class="range motion-v2" id="radial-speed" type="range" min="100" max="1200" step="50" value="600" disabled />
+            </div>
+            <p class="field-hint">Motion options require updated firmware. Changing them updates the active profile through the encrypted BLE settings channel.</p>
+          </article>
+
           <article class="panel stick-panel">
             <div class="panel-heading">
               <div>
