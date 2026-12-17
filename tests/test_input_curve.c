@@ -23,6 +23,25 @@ static void test_wasd_targets(void)
     assert(y == -57);
 }
 
+static void test_high_resolution_wasd(void)
+{
+    int16_t x = 0, y = 0;
+    input_wasd_target(false, true, false, false, 32767, 100, &x, &y);
+    assert(x == 32767 && y == 0);
+    input_wasd_target(false, true, true, false, 32767, 100, &x, &y);
+    assert(x >= 23160 && x <= 23180);
+    assert(y == -x);
+
+    input_vector_transition_t t;
+    input_vector_transition_init(&t, 0, -32767);
+    input_vector_transition_set_target(&t, 23168, -23168, 0, 20);
+    input_vector_transition_step(&t, 10000, &x, &y);
+    assert(x > 11000 && x < 15000);
+    assert(y < -29000 && y > -32000);
+    input_vector_transition_step(&t, 20000, &x, &y);
+    assert(x == 23168 && y == -23168);
+}
+
 static void test_smoothstep_transition(void)
 {
     input_transition_t t;
@@ -130,6 +149,7 @@ static void test_radial_shape(void)
 int main(void)
 {
     test_wasd_targets();
+    test_high_resolution_wasd();
     test_smoothstep_transition();
     test_mid_transition_retarget();
     test_wasd_rotation_arc();
