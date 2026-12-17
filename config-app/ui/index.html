@@ -41,6 +41,10 @@
           <span class="nav-glyph" aria-hidden="true">⌘</span>
           <span>Mappings</span>
         </button>
+        <button class="nav-item" data-view="lab" type="button">
+          <span class="nav-glyph" aria-hidden="true">◉</span>
+          <span>Input Lab</span>
+        </button>
         <button class="nav-item" data-view="diagnostics" type="button">
           <span class="nav-glyph" aria-hidden="true">⌁</span>
           <span>Diagnostics</span>
@@ -271,6 +275,27 @@
             <input id="wheel-pulse" class="range" type="range" min="1" max="150" step="1" value="30" />
           </article>
         </div>
+      </section>
+
+      <section id="view-lab" class="view" aria-labelledby="lab-title">
+        <div class="view-heading">
+          <div>
+            <p class="eyebrow">Offline visualization</p>
+            <h2 id="lab-title">Input Lab</h2>
+            <p>Experiment with left-stick steering, mouse response and button mappings. The lab is a local preview; only supported settings can be applied to the connected bridge.</p>
+          </div>
+        </div>
+        <div class="lab-toolbar">
+          <div class="lab-status">
+            <strong>Simulation / device settings are separate</strong>
+            <span>The laboratory's opening variation and drifting angles never affect the real USB or BLE controller.</span>
+          </div>
+          <button class="button button-secondary" id="lab-sync" type="button">Load device values</button>
+          <button class="button button-primary" id="lab-import" type="button" disabled>Apply compatible tuning</button>
+        </div>
+        <iframe class="lab-frame" id="lab-frame" title="Interactive keyboard, mouse and analog-stick laboratory"
+          src="./lab/index.html" loading="lazy"></iframe>
+        <p class="field-hint lab-foot">Compatible tuning: WASD attack, release and walk strength; mouse smoothing, response curve and ADS sensitivity. Other lab controls are visual-only until a corresponding firmware setting exists.</p>
       </section>
 
       <section id="view-diagnostics" class="view" aria-labelledby="diagnostics-title">
