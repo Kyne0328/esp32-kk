@@ -1,6 +1,7 @@
 /* USB XInput gamepad (Xbox 360 wired) - see usb_pad.h for why this model and not the Series X. */
 
 #include "usb_pad.h"
+#include "gamepad_axis.h"
 
 #include <string.h>
 
@@ -285,23 +286,11 @@ void usb_pad_get_rumble(uint8_t *left, uint8_t *right)
     }
 }
 
-/* Our mapper produces -127..127 with Y positive DOWNWARDS (screen convention, which is what
- * a mouse and the WASD mapping give). The Xbox report wants int16 with north-east positive,
- * so Y is negated here. Getting this backwards is the classic "stick inverted" bug, so the
- * sign flip lives in exactly one place. */
-static int16_t axis_to_xbox(int8_t v, bool invert)
+/* The mapper already produces full-resolution axes. Apply the Y-axis sign flip
+ * exactly once at the USB boundary; do not quantize and re-expand the values. */
+static int16_t axis_to_xbox(int16_t v, bool invert)
 {
-    int32_t scaled = (int32_t)v * 32767 / 127;
-    if (invert) {
-        scaled = -scaled;
-    }
-    if (scaled > 32767) {
-        scaled = 32767;
-    }
-    if (scaled < -32768) {
-        scaled = -32768;
-    }
-    return (int16_t)scaled;
+    return gamepad_axis_to_usb(v, invert);
 }
 
 static void put_le16(uint8_t *dst, int16_t v)
