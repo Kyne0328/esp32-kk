@@ -160,7 +160,11 @@ fn decode_info(data: &[u8]) -> Result<BridgeInfo, String> {
     })
 }
 
-fn decode_profile(settings: &[u8], bindings: &[u8], motion: Option<&[u8]>) -> Result<ProfileConfig, String> {
+fn decode_profile(
+    settings: &[u8],
+    bindings: &[u8],
+    motion: Option<&[u8]>,
+) -> Result<ProfileConfig, String> {
     if settings.len() != 20 {
         return Err(format!(
             "settings response is {} bytes, expected 20",
@@ -178,7 +182,9 @@ fn decode_profile(settings: &[u8], bindings: &[u8], motion: Option<&[u8]>) -> Re
     }
     if let Some(data) = motion {
         if data.len() != 11 || data[0] != settings[0] {
-            return Err("extended steering data has an invalid length or profile index".to_string());
+            return Err(
+                "extended steering data has an invalid length or profile index".to_string(),
+            );
         }
     }
 
@@ -189,7 +195,9 @@ fn decode_profile(settings: &[u8], bindings: &[u8], motion: Option<&[u8]>) -> Re
         wasd_release_ms: get_u16(settings, 4)?,
         walk_percent: settings[6],
         wasd_model: motion.map_or(0, |m| m[1]),
-        wasd_turn_ms: motion.map_or(u16::from_le_bytes([settings[2], settings[3]]), |m| u16::from_le_bytes([m[2], m[3]])),
+        wasd_turn_ms: motion.map_or(u16::from_le_bytes([settings[2], settings[3]]), |m| {
+            u16::from_le_bytes([m[2], m[3]])
+        }),
         wasd_ease_percent: motion.map_or(100, |m| m[4]),
         wasd_rotation_dps: motion.map_or(540, |m| u16::from_le_bytes([m[5], m[6]])),
         wasd_spring_response_ms: motion.map_or(90, |m| u16::from_le_bytes([m[7], m[8]])),
@@ -450,7 +458,10 @@ async fn connect_bridge(
         info: find_characteristic(&peripheral, INFO_UUID, "info")?,
         settings: find_characteristic(&peripheral, SETTINGS_UUID, "settings")?,
         bindings: find_characteristic(&peripheral, BINDINGS_UUID, "bindings")?,
-        motion: peripheral.characteristics().into_iter().find(|ch| ch.uuid == MOTION_UUID),
+        motion: peripheral
+            .characteristics()
+            .into_iter()
+            .find(|ch| ch.uuid == MOTION_UUID),
         control: find_characteristic(&peripheral, CONTROL_UUID, "control")?,
         telemetry: find_characteristic(&peripheral, TELEMETRY_UUID, "telemetry")?,
         peripheral: peripheral.clone(),
@@ -548,8 +559,13 @@ async fn read_profile(index: u8, state: State<'_, AppState>) -> Result<ProfileCo
         .await
         .map_err(|err| format!("cannot read profile mappings: {err}"))?;
     let motion = if let Some(ch) = &connection.motion {
-        Some(connection.peripheral.read(ch).await.map_err(|err|
-            format!("cannot read extended steering settings: {err}"))?)
+        Some(
+            connection
+                .peripheral
+                .read(ch)
+                .await
+                .map_err(|err| format!("cannot read extended steering settings: {err}"))?,
+        )
     } else {
         None
     };
@@ -592,7 +608,9 @@ async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Re
     };
     if previous_settings.len() != settings.len()
         || previous_bindings.len() != bindings.len()
-        || previous_motion.as_ref().is_some_and(|data| data.len() != motion.len())
+        || previous_motion
+            .as_ref()
+            .is_some_and(|data| data.len() != motion.len())
     {
         return Err("bridge profile schema differs from desktop app".to_string());
     }
@@ -626,9 +644,13 @@ async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Re
             .await
             .map_err(|err| format!("cannot verify profile mappings: {err}"))?;
         let stored_motion = if let Some(ch) = &connection.motion {
-            Some(connection.peripheral.read(ch).await.map_err(|err| {
-                format!("cannot verify steering values: {err}")
-            })?)
+            Some(
+                connection
+                    .peripheral
+                    .read(ch)
+                    .await
+                    .map_err(|err| format!("cannot verify steering values: {err}"))?,
+            )
         } else {
             None
         };
@@ -661,7 +683,8 @@ async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Re
                 WriteType::WithResponse,
             )
             .await;
-        let restore_motion = if let (Some(ch), Some(data)) = (&connection.motion, &previous_motion) {
+        let restore_motion = if let (Some(ch), Some(data)) = (&connection.motion, &previous_motion)
+        {
             connection
                 .peripheral
                 .write(ch, data, WriteType::WithResponse)
@@ -725,9 +748,13 @@ async fn reset_profile(index: u8, state: State<'_, AppState>) -> Result<ProfileC
         .await
         .map_err(|err| format!("cannot read reset profile mappings: {err}"))?;
     let motion = if let Some(ch) = &connection.motion {
-        Some(connection.peripheral.read(ch).await.map_err(|err| {
-            format!("cannot read reset steering values: {err}")
-        })?)
+        Some(
+            connection
+                .peripheral
+                .read(ch)
+                .await
+                .map_err(|err| format!("cannot read reset steering values: {err}"))?,
+        )
     } else {
         None
     };
