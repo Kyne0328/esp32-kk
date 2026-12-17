@@ -45,10 +45,12 @@ typedef struct {
     int16_t current_y;
     int64_t start_us;
     uint32_t duration_ms;
+    uint8_t ease_percent;
     bool active;
 } input_vector_transition_t;
 
 void input_vector_transition_init(input_vector_transition_t *t, int16_t x, int16_t y);
+void input_vector_transition_set_ease(input_vector_transition_t *t, uint8_t percent);
 void input_vector_transition_set_target(input_vector_transition_t *t, int16_t x, int16_t y,
                                         int64_t now_us, uint32_t duration_ms);
 void input_vector_transition_step(input_vector_transition_t *t, int64_t now_us,
