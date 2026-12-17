@@ -62,6 +62,16 @@ APP_MOUSE_SCALE_DIV remains the main sensitivity control. The new FPS profile pa
 Curve strength 0 is linear. 100 is a quadratic soft-center response. Intermediate values blend
 the two radially, so diagonal direction is preserved.
 
+## Analog trigger response
+
+Digital bindings mapped to controller button 1 (RT) or 2 (LT) continue to
+work. They now pass through explicit 0..255 trigger values in the shared
+gamepad state rather than being expanded only at the transport boundary.
+By default trigger response remains instantaneous. Optional
+`APP_TRIGGER_ATTACK_MS` and `APP_TRIGGER_RELEASE_MS` (0..250 ms) add a
+smoothstep ramp in menuconfig without modifying existing profile storage.
+This is input shaping, not a physical analog trigger sensor.
+
 ## Button mappings
 
 Menuconfig exposes the target gamepad button (0 disables, 1-12 enables) for:
