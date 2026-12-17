@@ -55,7 +55,7 @@ def main() -> int:
         if count % max(args.every, 1) == 0:
             print(
                 f"samples={count:5d} profile={profile:<10} "
-                f"raw_peak={raw_peak:6d} stick_peak={stick_peak:3d}/127 "
+                f"raw_peak={raw_peak:6d} stick_peak={stick_peak:5d}/32767 "
                 f"saturation={100*sat_count/count:5.1f}% "
                 f"ADS_samples={100*ads_count/count:5.1f}%"
             )
@@ -67,7 +67,7 @@ def main() -> int:
 
     print(
         f"final: samples={count} profile={profile} raw_peak={raw_peak} "
-        f"stick_peak={stick_peak}/127 saturation={100*sat_count/count:.1f}%"
+        f"stick_peak={stick_peak}/32767 saturation={100*sat_count/count:.1f}%"
     )
     return 0
 
