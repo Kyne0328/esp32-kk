@@ -8,6 +8,13 @@ extern "C" {
 #endif
 
 #define INPUT_CURVE_Q15_ONE 32768
+#define INPUT_MOUSE_EMA_Q12_ONE 4096
+
+/* Apply a mouse EMA using measured elapsed time instead of assuming ideal task
+ * cadence. current_q is in nominal-mapper-tick counts, Q12 fixed point. */
+int32_t input_mouse_ema_step(int32_t *current_q, int32_t delta,
+                              uint32_t elapsed_us, uint32_t nominal_us,
+                              uint16_t smoothing_ms);
 
 typedef struct {
     int16_t start;
