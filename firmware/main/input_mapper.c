@@ -48,13 +48,14 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "gamepad_state.h"
+#include "gamepad_axis.h"
 #include "input_curve.h"
 #include "sdkconfig.h"
 
 static const char *TAG = "mapper";
 
-#define AXIS_MAX 127
-#define EMA_FRAC 4096
+#define AXIS_MAX GAMEPAD_AXIS_MAX
+#define EMA_FRAC INPUT_MOUSE_EMA_Q12_ONE
 
 /* USB HID Keyboard/Keypad usages. */
 #define KEY_A     0x04
@@ -85,11 +86,11 @@ static bool key_down(const hid_input_state_t *st, uint8_t keycode)
     return false;
 }
 
-static int8_t clamp_axis(int32_t v)
+static int16_t clamp_axis(int32_t v)
 {
     if (v > AXIS_MAX) return AXIS_MAX;
     if (v < -AXIS_MAX) return -AXIS_MAX;
-    return (int8_t)v;
+    return (int16_t)v;
 }
 
 static int16_t clamp_i16(int32_t v)
@@ -99,54 +100,50 @@ static int16_t clamp_i16(int32_t v)
     return (int16_t)v;
 }
 
-static uint32_t ema_ticks_for_ms(uint16_t smoothing_ms)
-{
-    if (smoothing_ms == 0) {
-        return 0;
-    }
-    uint32_t ticks = ((uint32_t)CONFIG_APP_REPORT_RATE_HZ * smoothing_ms) / 1000u;
-    return ticks ? ticks : 1;
-}
-
-static int32_t ema_step(int32_t *ema, int32_t sample, uint16_t smoothing_ms)
-{
-    const uint32_t ticks = ema_ticks_for_ms(smoothing_ms);
-    if (ticks == 0) {
-        *ema = sample * EMA_FRAC;
-        return *ema;
-    }
-
-    *ema += ((sample * EMA_FRAC) - *ema) / (int32_t)ticks;
-    if (sample == 0 && *ema > -EMA_FRAC && *ema < EMA_FRAC) {
-        *ema = 0;
-    }
-    return *ema;
-}
+static int64_t s_last_mouse_tick_us;
 
 static void stick_from_mouse(const hid_input_state_t *st, const bridge_profile_t *profile,
-                             int8_t *out_x, int8_t *out_y, bool *saturated)
+                             int64_t now_us, int16_t *out_x, int16_t *out_y,
+                             bool *saturated)
 {
     int32_t div = profile->mouse_scale_div;
     if (div < 1) div = 1;
 
-    const int64_t denom = (int64_t)div * 400 * EMA_FRAC;
-    const int32_t ema_x = ema_step(&s_ema_x, st->mouse_dx, profile->mouse_smoothing_ms);
-    const int32_t ema_y = ema_step(&s_ema_y, st->mouse_dy, profile->mouse_smoothing_ms);
+    const uint32_t nominal_us = 1000000u / CONFIG_APP_REPORT_RATE_HZ;
+    const int64_t elapsed = s_last_mouse_tick_us ? now_us - s_last_mouse_tick_us
+                                                 : (int64_t)nominal_us;
+    s_last_mouse_tick_us = now_us;
+    const uint32_t elapsed_us = elapsed <= 0 ? 250u :
+                                elapsed >= 250000 ? 250000u : (uint32_t)elapsed;
+    const int32_t ema_x = input_mouse_ema_step(&s_ema_x, st->mouse_dx,
+                                               elapsed_us, nominal_us,
+                                               profile->mouse_smoothing_ms);
+    const int32_t ema_y = input_mouse_ema_step(&s_ema_y, st->mouse_dy,
+                                               elapsed_us, nominal_us,
+                                               profile->mouse_smoothing_ms);
 
-    int32_t raw_x = (int32_t)(((int64_t)ema_x * AXIS_MAX * CONFIG_APP_REPORT_RATE_HZ) / denom);
-    int32_t raw_y = (int32_t)(((int64_t)ema_y * AXIS_MAX * CONFIG_APP_REPORT_RATE_HZ) / denom);
+    const int64_t denom = (int64_t)div * 400 * EMA_FRAC;
+    int64_t raw_x = ((int64_t)ema_x * AXIS_MAX * CONFIG_APP_REPORT_RATE_HZ) / denom;
+    int64_t raw_y = ((int64_t)ema_y * AXIS_MAX * CONFIG_APP_REPORT_RATE_HZ) / denom;
     if (saturated) {
         *saturated = raw_x > AXIS_MAX || raw_x < -AXIS_MAX ||
                      raw_y > AXIS_MAX || raw_y < -AXIS_MAX;
     }
 
-    /* Preserve the raw X:Y ratio until the radial clamp. Per-axis clamping first would
-     * bend fast diagonal mouse movement toward 45 degrees. */
-    int16_t x = clamp_i16(raw_x);
-    int16_t y = clamp_i16(raw_y);
+    /* Bring both axes into int16 range by the SAME divisor to preserve direction
+     * even when one component greatly exceeds full stick deflection. */
+    const int64_t max_x = raw_x < 0 ? -raw_x : raw_x;
+    const int64_t max_y = raw_y < 0 ? -raw_y : raw_y;
+    const int64_t peak = max_x > max_y ? max_x : max_y;
+    if (peak > INT16_MAX) {
+        raw_x = raw_x * INT16_MAX / peak;
+        raw_y = raw_y * INT16_MAX / peak;
+    }
+    int16_t x = (int16_t)raw_x;
+    int16_t y = (int16_t)raw_y;
     input_shape_radial(&x, &y, AXIS_MAX, profile->mouse_curve_strength);
-    *out_x = (int8_t)x;
-    *out_y = (int8_t)y;
+    *out_x = x;
+    *out_y = y;
 }
 
 static bool binding_active(const bridge_binding_t *binding, const hid_input_state_t *st,
@@ -191,8 +188,8 @@ static uint8_t dpad_from_keys(const hid_input_state_t *st)
 }
 
 static void set_wasd_axes(const hid_input_state_t *in, const bridge_profile_t *profile,
-                          int64_t now_us, input_transition_t *tx, input_transition_t *ty,
-                          int8_t *out_x, int8_t *out_y)
+                          int64_t now_us, input_vector_transition_t *stick,
+                          int16_t *out_x, int16_t *out_y)
 {
     const bool walk = (in->modifiers & MOD_LALT) != 0;
     const uint8_t scale = walk ? profile->walk_percent : 100;
@@ -201,19 +198,17 @@ static void set_wasd_axes(const hid_input_state_t *in, const bridge_profile_t *p
                       key_down(in, KEY_S), AXIS_MAX, scale, &target_x, &target_y);
 
     if (!profile->wasd_smoothing) {
-        input_transition_init(tx, target_x);
-        input_transition_init(ty, target_y);
-        *out_x = (int8_t)target_x;
-        *out_y = (int8_t)target_y;
-        return;
+        input_vector_transition_init(stick, target_x, target_y);
+    } else {
+        const uint32_t duration_ms = (target_x == 0 && target_y == 0)
+                                         ? profile->wasd_release_ms
+                                         : profile->wasd_attack_ms;
+        input_vector_transition_set_target(stick, target_x, target_y, now_us, duration_ms);
     }
-
-    const uint32_t dx_ms = target_x == 0 ? profile->wasd_release_ms : profile->wasd_attack_ms;
-    const uint32_t dy_ms = target_y == 0 ? profile->wasd_release_ms : profile->wasd_attack_ms;
-    input_transition_set_target(tx, target_x, now_us, dx_ms);
-    input_transition_set_target(ty, target_y, now_us, dy_ms);
-    *out_x = (int8_t)input_transition_step(tx, now_us);
-    *out_y = (int8_t)input_transition_step(ty, now_us);
+    int16_t x, y;
+    input_vector_transition_step(stick, now_us, &x, &y);
+    *out_x = clamp_axis(x);
+    *out_y = clamp_axis(y);
 }
 
 static bool profile_hotkey_down(const hid_input_state_t *in)
@@ -243,10 +238,12 @@ static void mapper_task(void *arg)
                  (int)configTICK_RATE_HZ);
     }
 
-    input_transition_t lx, ly, ads;
-    input_transition_init(&lx, 0);
-    input_transition_init(&ly, 0);
+    input_vector_transition_t left_stick;
+    input_transition_t ads, trigger_l, trigger_r;
+    input_vector_transition_init(&left_stick, 0, 0);
     input_transition_init(&ads, 100);
+    input_transition_init(&trigger_l, 0);
+    input_transition_init(&trigger_r, 0);
 
     gamepad_state_t prev_logged = {0};
     int64_t last_log_us = 0;
@@ -270,6 +267,8 @@ static void mapper_task(void *arg)
         IO_TAKE_STATE(&in);
 
         if (IO_SERVICE_MODE()) {
+            input_transition_init(&trigger_l, 0);
+            input_transition_init(&trigger_r, 0);
 #if CONFIG_APP_BLE_CONFIG
             ble_config_telemetry_t telemetry = {
                 .passthrough = true,
@@ -296,10 +295,10 @@ static void mapper_task(void *arg)
         }
 
         gamepad_state_t out = {0};
-        set_wasd_axes(&in, &profile, now, &lx, &ly, &out.lx, &out.ly);
+        set_wasd_axes(&in, &profile, now, &left_stick, &out.lx, &out.ly);
 
         bool saturated = false;
-        stick_from_mouse(&in, &profile, &out.rx, &out.ry, &saturated);
+        stick_from_mouse(&in, &profile, now, &out.rx, &out.ry, &saturated);
         mouse_saturated += saturated ? 1u : 0u;
 
         const int16_t ads_target = (in.mouse_buttons & 0x02) ? profile.ads_percent : 100;
@@ -325,10 +324,10 @@ static void mapper_task(void *arg)
 
 #if CONFIG_APP_BLE_CONFIG
         ble_config_telemetry_t telemetry = {
-            .lx = out.lx,
-            .ly = out.ly,
-            .rx = out.rx,
-            .ry = out.ry,
+            .lx = gamepad_axis_to_legacy_i8(out.lx),
+            .ly = gamepad_axis_to_legacy_i8(out.ly),
+            .rx = gamepad_axis_to_legacy_i8(out.rx),
+            .ry = gamepad_axis_to_legacy_i8(out.ry),
             .raw_dx = clamp_i16(in.mouse_dx),
             .raw_dy = clamp_i16(in.mouse_dy),
             .ema_x = clamp_i16(s_ema_x / EMA_FRAC),
@@ -348,10 +347,21 @@ static void mapper_task(void *arg)
         if (now < wheel_up_until) out.buttons |= button_bit(profile.wheel_up_button);
         if (now < wheel_down_until) out.buttons |= button_bit(profile.wheel_down_button);
 
+        const int16_t lt_target = (out.buttons & button_bit(2)) ? UINT8_MAX : 0;
+        const int16_t rt_target = (out.buttons & button_bit(1)) ? UINT8_MAX : 0;
+        input_transition_set_target(&trigger_l, lt_target, now,
+                                    lt_target ? CONFIG_APP_TRIGGER_ATTACK_MS
+                                              : CONFIG_APP_TRIGGER_RELEASE_MS);
+        input_transition_set_target(&trigger_r, rt_target, now,
+                                    rt_target ? CONFIG_APP_TRIGGER_ATTACK_MS
+                                              : CONFIG_APP_TRIGGER_RELEASE_MS);
+        out.lt = (uint8_t)input_transition_step(&trigger_l, now);
+        out.rt = (uint8_t)input_transition_step(&trigger_r, now);
+
 #if CONFIG_APP_DEBUG_PAD_RATE_PROBE
         static bool probe_toggle;
         probe_toggle = !probe_toggle;
-        out.lx = probe_toggle ? 1 : 0;
+        out.lx = probe_toggle ? GAMEPAD_AXIS_MAX : 0;
 #endif
 
         static bool was_opening;

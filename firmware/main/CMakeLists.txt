@@ -32,7 +32,7 @@ if(NOT CONFIG_APP_ENABLE_HID_HOST)
 endif()
 
 if(CONFIG_APP_USB_PAD)
-    list(APPEND srcs "usb_pad.c")
+    list(APPEND srcs "usb_pad.c" "xinput_report.c")
     list(APPEND reqs espressif__esp_tinyusb)
 endif()
 
@@ -65,7 +65,7 @@ endif()
 
 # Inter-chip UART link: used by both the BLE split (ESP Thread BR board) and the USB split.
 if(NOT CONFIG_APP_LINK_DISABLED)
-    list(APPEND srcs "chip_link.c")
+    list(APPEND srcs "chip_link.c" "link_motion_backlog.c")
 endif()
 
 idf_component_register(

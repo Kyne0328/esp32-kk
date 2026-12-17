@@ -1,6 +1,8 @@
 /* Inter-chip UART link - see chip_link.h for what this is and why it is a UART. */
 
 #include "chip_link.h"
+#include "link_motion_backlog.h"
+#include "link_health.h"
 
 #include <inttypes.h>
 #include <string.h>
@@ -126,6 +128,10 @@ typedef struct {
 static QueueHandle_t s_tx_queue;
 static uint32_t s_sent_frames;
 static uint32_t s_dropped;
+static uint32_t s_queue_spills;
+static link_motion_backlog_t s_mouse_backlog;
+static portMUX_TYPE s_mouse_backlog_mux = portMUX_INITIALIZER_UNLOCKED;
+static volatile bool s_mouse_backlog_pending;
 static volatile uint8_t s_presence;
 static uint8_t s_tx_seq;
 static uint8_t s_latest_mouse_buttons;
@@ -204,14 +210,26 @@ void chip_link_send_mouse(uint8_t buttons, int32_t dx, int32_t dy, int32_t wheel
     evt.mouse.dx = clamp16(dx);
     evt.mouse.dy = clamp16(dy);
     evt.mouse.wheel = (int8_t)(wheel > 127 ? 127 : (wheel < -128 ? -128 : wheel));
-    /* Never block the caller: it is a USB or BLE driver callback. A full queue means the link
-     * is wedged, and one lost delta matters far less than a stalled input path. */
-    if (xQueueSend(s_tx_queue, &evt, 0) != pdTRUE) {
-        s_dropped++;
+    /* Do not block callbacks or discard relative movement on queue saturation. */
+    bool queued = false;
+    if (!s_mouse_backlog_pending) {
+        queued = xQueueSend(s_tx_queue, &evt, 0) == pdTRUE;
+        if (!queued) {
+            s_queue_spills++;
+        }
+    }
+    const int32_t remaining_x = queued ? dx - evt.mouse.dx : dx;
+    const int32_t remaining_y = queued ? dy - evt.mouse.dy : dy;
+    const int32_t remaining_w = queued ? wheel - evt.mouse.wheel : wheel;
+    if (remaining_x || remaining_y || remaining_w) {
+        taskENTER_CRITICAL(&s_mouse_backlog_mux);
+        link_motion_backlog_add(&s_mouse_backlog, remaining_x, remaining_y, remaining_w);
+        s_mouse_backlog_pending = true;
+        taskEXIT_CRITICAL(&s_mouse_backlog_mux);
     }
 }
 
-static void frame_send(uint8_t type, const uint8_t *payload, uint8_t len)
+static bool frame_send(uint8_t type, const uint8_t *payload, uint8_t len)
 {
     uint8_t buf[LINK_FRAME_MAX];
     const uint8_t seq = s_tx_seq++;
@@ -232,6 +250,32 @@ static void frame_send(uint8_t type, const uint8_t *payload, uint8_t len)
         s_dropped++;
         ESP_LOGW(TAG, "short UART write: %d/%d", written, expected);
     }
+    return written == expected;
+}
+
+static void flush_mouse_backlog(void)
+{
+    link_motion_packet_t delta;
+    taskENTER_CRITICAL(&s_mouse_backlog_mux);
+    const bool have_data = link_motion_backlog_take(&s_mouse_backlog, &delta);
+    s_mouse_backlog_pending = link_motion_backlog_has_data(&s_mouse_backlog);
+    taskEXIT_CRITICAL(&s_mouse_backlog_mux);
+    if (!have_data) {
+        return;
+    }
+
+    const uint8_t payload[6] = {
+        s_latest_mouse_buttons,
+        (uint8_t)(delta.dx & 0xff), (uint8_t)((delta.dx >> 8) & 0xff),
+        (uint8_t)(delta.dy & 0xff), (uint8_t)((delta.dy >> 8) & 0xff),
+        (uint8_t)delta.wheel,
+    };
+    if (!frame_send(LINK_TYPE_MOUSE, payload, sizeof(payload))) {
+        taskENTER_CRITICAL(&s_mouse_backlog_mux);
+        link_motion_backlog_add(&s_mouse_backlog, delta.dx, delta.dy, delta.wheel);
+        s_mouse_backlog_pending = true;
+        taskEXIT_CRITICAL(&s_mouse_backlog_mux);
+    }
 }
 
 static void sender_task(void *arg)
@@ -244,7 +288,9 @@ static void sender_task(void *arg)
     for (;;) {
         link_evt_t evt;
         /* Wake either on an event or on the keepalive deadline, whichever comes first. */
-        if (xQueueReceive(s_tx_queue, &evt, pdMS_TO_TICKS(LINK_KEEPALIVE_MS)) == pdTRUE) {
+        if (xQueueReceive(s_tx_queue, &evt,
+                          s_mouse_backlog_pending ? pdMS_TO_TICKS(1)
+                                                  : pdMS_TO_TICKS(LINK_KEEPALIVE_MS)) == pdTRUE) {
             if (evt.type == LINK_TYPE_MOUSE) {
                 uint8_t p[6];
                 p[0] = evt.mouse.buttons;
@@ -265,6 +311,12 @@ static void sender_task(void *arg)
                 frame_send(LINK_TYPE_MODE, &p, 1);
 #endif
             }
+        }
+
+        /* Queued reports predate spilled movement. Drain them first to avoid
+         * reversing the order of a fast mouse flick under queue pressure. */
+        if (uxQueueMessagesWaiting(s_tx_queue) == 0) {
+            flush_mouse_backlog();
         }
 
         int64_t now = esp_timer_get_time();
@@ -308,8 +360,13 @@ static void sender_task(void *arg)
 
         if (now - last_stat_us >= 10 * 1000 * 1000) {
             if (s_sent_frames != stat_frames) {
-                ESP_LOGI(TAG, "sent %" PRIu32 " frames (dropped %" PRIu32 ")", s_sent_frames,
-                         s_dropped);
+                uint32_t clipped;
+                taskENTER_CRITICAL(&s_mouse_backlog_mux);
+                clipped = s_mouse_backlog.clipped_events;
+                taskEXIT_CRITICAL(&s_mouse_backlog_mux);
+                ESP_LOGI(TAG, "sent %" PRIu32 " frames (failed %" PRIu32
+                              ", queue spills %" PRIu32 ", motion clips %" PRIu32 ")",
+                         s_sent_frames, s_dropped, s_queue_spills, clipped);
                 stat_frames = s_sent_frames;
             }
             last_stat_us = now;
@@ -323,7 +380,7 @@ static void sender_task(void *arg)
 
 #if CONFIG_APP_LINK_RECEIVER
 
-static volatile int64_t s_last_frame_us;
+static volatile uint32_t s_last_frame_tick;
 static uint32_t s_rx_frames;
 #if !CONFIG_APP_LINK_PROBE_RX
 static uint32_t s_crc_errors; /* only the real receive path counts these */
@@ -365,11 +422,10 @@ static uint8_t s_peer_present;
 
 bool chip_link_peer_alive(void)
 {
-    int64_t last = s_last_frame_us;
-    if (last == 0) {
-        return false;
-    }
-    return (esp_timer_get_time() - last) < (int64_t)CONFIG_APP_LINK_PEER_TIMEOUT_MS * 1000;
+    const uint32_t last = s_last_frame_tick;
+    const uint32_t now = (uint32_t)xTaskGetTickCount();
+    const uint32_t timeout = (uint32_t)pdMS_TO_TICKS(CONFIG_APP_LINK_PEER_TIMEOUT_MS);
+    return link_peer_recent(last, now, timeout);
 }
 
 static void mark_valid_frame(uint8_t seq)
@@ -383,7 +439,7 @@ static void mark_valid_frame(uint8_t seq)
 #else
     (void)seq;
 #endif
-    s_last_frame_us = esp_timer_get_time();
+    s_last_frame_tick = (uint32_t)xTaskGetTickCount();
     s_rx_frames++;
 }
 

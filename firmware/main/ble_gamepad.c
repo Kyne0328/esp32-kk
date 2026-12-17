@@ -1,4 +1,5 @@
 #include "ble_gamepad.h"
+#include "gamepad_axis.h"
 
 #include <inttypes.h>
 #include <stdlib.h>
@@ -678,13 +679,11 @@ bool ble_gamepad_is_ready(void)
 
 #if CONFIG_APP_GAMEPAD_PROFILE_XBOX
 
-/* Xbox pad axes are UNSIGNED 16-bit (descriptor: logical 0..65535). Scaled from our
- * -127..127 range; the added 127 rounds so that zero lands exactly on 32768 and the
- * range ends on 0 and 65535. */
-static uint16_t axis_to_u16(int8_t v)
+/* Xbox pad axes are UNSIGNED 16-bit (descriptor: logical 0..65535).
+ * Preserve the mapper's full-resolution signed axes at the BLE boundary. */
+static uint16_t axis_to_u16(int16_t v)
 {
-    int32_t t = (int32_t)v + 127;   /* 0..254 */
-    return (uint16_t)((t * 65535 + 127) / 254);
+    return gamepad_axis_to_ble_u16(v);
 }
 
 /*
@@ -735,13 +734,14 @@ static void build_report(const gamepad_state_t *state, uint8_t *rpt)
             buttons |= s_xbox_ctrl[i].mask;
             break;
         case XBOX_CTRL_TRIGGER_L:
-            trigger_l = XBOX_TRIGGER_MAX;
-            break;
         case XBOX_CTRL_TRIGGER_R:
-            trigger_r = XBOX_TRIGGER_MAX;
+            /* Analog values are supplied below by the mapper. */
             break;
         }
     }
+
+    trigger_l = (uint16_t)((uint32_t)state->lt * XBOX_TRIGGER_MAX / UINT8_MAX);
+    trigger_r = (uint16_t)((uint32_t)state->rt * XBOX_TRIGGER_MAX / UINT8_MAX);
 
     const uint16_t x = axis_to_u16(state->lx);
     const uint16_t y = axis_to_u16(state->ly);
@@ -772,10 +772,10 @@ static void build_report(const gamepad_state_t *state, uint8_t *rpt)
 
 static void build_report(const gamepad_state_t *state, uint8_t *rpt)
 {
-    rpt[0] = (uint8_t)state->lx;
-    rpt[1] = (uint8_t)state->ly;
-    rpt[2] = (uint8_t)state->rx;
-    rpt[3] = (uint8_t)state->ry;
+    rpt[0] = (uint8_t)gamepad_axis_to_legacy_i8(state->lx);
+    rpt[1] = (uint8_t)gamepad_axis_to_legacy_i8(state->ly);
+    rpt[2] = (uint8_t)gamepad_axis_to_legacy_i8(state->rx);
+    rpt[3] = (uint8_t)gamepad_axis_to_legacy_i8(state->ry);
     rpt[4] = (uint8_t)(state->buttons & 0xFF);
     rpt[5] = (uint8_t)((state->buttons >> 8) & 0x0F);
 }
@@ -836,10 +836,9 @@ bool ble_gamepad_send(const gamepad_state_t *state)
 /* ---------------------------------------------------------------- selftest */
 
 #if CONFIG_APP_GAMEPAD_SELFTEST
-/* Eight steps around a circle of radius 100 - enough to see movement in joy.cpl, and
- * it needs no floating-point arithmetic. */
-static const int8_t s_circle_x[8] = {100, 71, 0, -71, -100, -71, 0, 71};
-static const int8_t s_circle_y[8] = {0, 71, 100, 71, 0, -71, -100, -71};
+/* Eight steps around a circle of radius approximately 25k in 16-bit stick units. */
+static const int16_t s_circle_x[8] = {25000, 17678, 0, -17678, -25000, -17678, 0, 17678};
+static const int16_t s_circle_y[8] = {0, 17678, 25000, 17678, 0, -17678, -25000, -17678};
 
 static void selftest_step(uint32_t tick)
 {
@@ -851,6 +850,8 @@ static void selftest_step(uint32_t tick)
     st.ry = s_circle_y[(phase + 2) % 8];
     /* One button at a time, changing once per second. */
     st.buttons = (uint16_t)(1u << ((tick / CONFIG_APP_REPORT_RATE_HZ) % 12));
+    st.lt = (st.buttons & (1u << 1)) ? UINT8_MAX : 0;
+    st.rt = (st.buttons & (1u << 0)) ? UINT8_MAX : 0;
     ble_gamepad_send(&st);
 }
 #endif

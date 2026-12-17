@@ -7,6 +7,7 @@
  */
 
 #include "ble_hid_host.h"
+#include "input_accumulator.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -452,9 +453,9 @@ void ble_hid_host_inject_mouse(uint8_t buttons, int32_t dx, int32_t dy, int32_t 
     s_remote_mouse = true;
     s_state.mouse_connected = true;
     s_state.mouse_buttons = buttons;
-    s_state.mouse_dx += dx;
-    s_state.mouse_dy += dy;
-    s_state.mouse_wheel += wheel;
+    s_state.mouse_dx = input_accum_saturating_add(s_state.mouse_dx, dx);
+    s_state.mouse_dy = input_accum_saturating_add(s_state.mouse_dy, dy);
+    s_state.mouse_wheel = input_accum_saturating_add(s_state.mouse_wheel, wheel);
     taskEXIT_CRITICAL(&s_mux);
 }
 
@@ -603,9 +604,9 @@ static void handle_mouse_report(const esp_hidh_event_data_t *p)
 
     taskENTER_CRITICAL(&s_mux);
     s_state.mouse_buttons = d[0];
-    s_state.mouse_dx += dx;
-    s_state.mouse_dy += dy;
-    s_state.mouse_wheel += wheel;
+    s_state.mouse_dx = input_accum_saturating_add(s_state.mouse_dx, dx);
+    s_state.mouse_dy = input_accum_saturating_add(s_state.mouse_dy, dy);
+    s_state.mouse_wheel = input_accum_saturating_add(s_state.mouse_wheel, wheel);
     taskEXIT_CRITICAL(&s_mux);
 
 #if CONFIG_APP_LINK_SENDER

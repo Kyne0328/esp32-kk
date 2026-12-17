@@ -7,8 +7,35 @@ cc -std=c11 -Wall -Wextra -Werror -I"$root/firmware/main" \
 "$out"
 rm -f "$out"
 
+out="$root/.native-test-link-motion"
+cc -std=c11 -Wall -Wextra -Werror -I"$root/firmware/main" \
+  "$root/firmware/main/link_motion_backlog.c" "$root/tests/test_link_motion_backlog.c" -o "$out"
+"$out"
+rm -f "$out"
+
+out="$root/.native-test-xinput-codec"
+cc -std=c11 -Wall -Wextra -Werror -I"$root/firmware/main" \
+  "$root/firmware/main/xinput_report.c" "$root/tests/test_xinput_report.c" -o "$out"
+"$out"
+rm -f "$out"
+
+out="$root/.native-test-link-health"
+cc -std=c11 -Wall -Wextra -Werror -I"$root/firmware/main" \
+  "$root/tests/test_link_health.c" -o "$out"
+"$out"
+rm -f "$out"
+
+out="$root/.native-test-accumulator"
+cc -std=c11 -Wall -Wextra -Werror -I"$root/firmware/main" \
+  "$root/tests/test_input_accumulator.c" -o "$out"
+"$out"
+rm -f "$out"
+
 out="$root/.native-test-hid-parser"
 cc -std=c11 -Wall -Wextra -Werror -I"$root/firmware/main" \
   "$root/firmware/main/hid_report_parser.c" "$root/tests/test_hid_report_parser.c" -o "$out"
 "$out"
 rm -f "$out"
+
+python3 -m py_compile "$root/scripts/capture_xinput.py" "$root/scripts/compare_input_traces.py"
+python3 -m unittest discover -s "$root/tests" -p 'test_trace_analyzer.py' -v

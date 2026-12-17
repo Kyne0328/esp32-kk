@@ -3,6 +3,14 @@
 The mapper is shared by the BLE and USB transports. Input shaping is based on elapsed time,
 so a profile is intended to feel approximately the same at 100 Hz and 1 kHz.
 
+With WASD smoothing enabled, the left stick follows a two-dimensional rotation when
+switching between nonzero directions. For example, holding W then adding D follows
+an arc at approximately constant magnitude rather than taking a chord through the
+stick's interior. Releasing the final key ramps the magnitude back to zero. Direct
+reversals travel through the center, without an arbitrary spin. Raw mode remains
+instantaneous, and a held diagonal still has a deterministic 45-degree target:
+keyboard input alone cannot measure sub-key variations in thumb position.
+
 ## Default profiles
 
 | Profile | WASD | Mouse EMA | Curve | ADS |
@@ -18,8 +26,9 @@ Rebuilding with changed menuconfig values therefore takes effect on the next boo
 ## WASD
 
 The target vector is calculated first. Opposite keys cancel. Diagonals are normalized to the
-same circular magnitude as cardinal movement. If smoothing is enabled, each axis moves from its
-actual current output toward the new target with smoothstep:
+same circular magnitude as cardinal movement. If smoothing is enabled, the two-dimensional
+stick vector follows a radius-preserving arc when moving between nonzero directions, while
+magnitude ramps apply on press and release. Timing uses smoothstep:
 
     f(t) = 3t^2 - 2t^3
 
@@ -37,7 +46,7 @@ restarting at zero.
 The processing order is:
 
     accumulated HID deltas
-      -> time-based EMA
+      -> elapsed-time EMA (measured microseconds; not idealized task ticks)
       -> sensitivity scaling
       -> circular clamp
       -> radial response curve
@@ -53,6 +62,16 @@ APP_MOUSE_SCALE_DIV remains the main sensitivity control. The new FPS profile pa
 
 Curve strength 0 is linear. 100 is a quadratic soft-center response. Intermediate values blend
 the two radially, so diagonal direction is preserved.
+
+## Analog trigger response
+
+Digital bindings mapped to controller button 1 (RT) or 2 (LT) continue to
+work. They now pass through explicit 0..255 trigger values in the shared
+gamepad state rather than being expanded only at the transport boundary.
+By default trigger response remains instantaneous. Optional
+`APP_TRIGGER_ATTACK_MS` and `APP_TRIGGER_RELEASE_MS` (0..250 ms) add a
+smoothstep ramp in menuconfig without modifying existing profile storage.
+This is input shaping, not a physical analog trigger sensor.
 
 ## Button mappings
 
@@ -102,7 +121,7 @@ or save the monitor output and run:
 Useful interpretation:
 
 - high saturation percentage: raise APP_MOUSE_SCALE_DIV or soften the curve;
-- right stick never approaches 127 during fast movement: reduce APP_MOUSE_SCALE_DIV;
+- right stick never approaches 32767 during fast movement: reduce APP_MOUSE_SCALE_DIV;
 - slow aiming feels stepped: increase EMA modestly or increase soft-center curve strength;
 - fast turns feel delayed: reduce EMA before changing sensitivity.
 

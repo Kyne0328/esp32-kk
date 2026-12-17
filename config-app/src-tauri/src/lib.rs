@@ -512,22 +512,82 @@ async fn read_profile(index: u8, state: State<'_, AppState>) -> Result<ProfileCo
 async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Result<(), String> {
     let settings = encode_settings(&profile)?;
     let bindings = encode_bindings(&profile)?;
-
     let guard = state.connection.lock().await;
     let connection = guard
         .as_ref()
         .ok_or_else(|| "bridge is not connected".to_string())?;
 
-    connection
+    /* A profile uses two GATT characteristics. Snapshot the old values so that
+     * a partial write or failed readback cannot silently leave mixed settings. */
+    send_control(connection, CTRL_SELECT_EDIT, Some(profile.index)).await?;
+    let previous_settings = connection
         .peripheral
-        .write(&connection.settings, &settings, WriteType::WithResponse)
+        .read(&connection.settings)
         .await
-        .map_err(|err| format!("cannot update profile tuning: {err}"))?;
-    connection
+        .map_err(|err| format!("cannot snapshot profile tuning: {err}"))?;
+    let previous_bindings = connection
         .peripheral
-        .write(&connection.bindings, &bindings, WriteType::WithResponse)
+        .read(&connection.bindings)
         .await
-        .map_err(|err| format!("cannot update profile mappings: {err}"))?;
+        .map_err(|err| format!("cannot snapshot profile bindings: {err}"))?;
+    if previous_settings.len() != settings.len() || previous_bindings.len() != bindings.len() {
+        return Err("bridge profile schema differs from desktop app".to_string());
+    }
+
+    let apply_result: Result<(), String> = async {
+        connection
+            .peripheral
+            .write(&connection.settings, &settings, WriteType::WithResponse)
+            .await
+            .map_err(|err| format!("cannot update profile tuning: {err}"))?;
+        connection
+            .peripheral
+            .write(&connection.bindings, &bindings, WriteType::WithResponse)
+            .await
+            .map_err(|err| format!("cannot update profile mappings: {err}"))?;
+        let stored_settings = connection
+            .peripheral
+            .read(&connection.settings)
+            .await
+            .map_err(|err| format!("cannot verify profile tuning: {err}"))?;
+        let stored_bindings = connection
+            .peripheral
+            .read(&connection.bindings)
+            .await
+            .map_err(|err| format!("cannot verify profile mappings: {err}"))?;
+        if stored_settings != settings || stored_bindings != bindings {
+            return Err("bridge returned different values after profile update".to_string());
+        }
+        Ok(())
+    }
+    .await;
+
+    if let Err(reason) = apply_result {
+        /* Rollback is best effort: the BLE link itself may be gone. Surface a
+         * separate error if restoration could not be confirmed. */
+        let restore_settings = connection
+            .peripheral
+            .write(
+                &connection.settings,
+                &previous_settings,
+                WriteType::WithResponse,
+            )
+            .await;
+        let restore_bindings = connection
+            .peripheral
+            .write(
+                &connection.bindings,
+                &previous_bindings,
+                WriteType::WithResponse,
+            )
+            .await;
+        if restore_settings.is_err() || restore_bindings.is_err() {
+            return Err(format!(
+                "{reason}; rollback failed, reconnect and verify the profile"
+            ));
+        }
+        return Err(format!("{reason}; previous profile values were restored"));
+    }
     Ok(())
 }
 
