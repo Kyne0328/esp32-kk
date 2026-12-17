@@ -350,7 +350,7 @@ static void mapper_task(void *arg)
 #if CONFIG_APP_DEBUG_PAD_RATE_PROBE
         static bool probe_toggle;
         probe_toggle = !probe_toggle;
-        out.lx = probe_toggle ? 1 : 0;
+        out.lx = probe_toggle ? GAMEPAD_AXIS_MAX : 0;
 #endif
 
         static bool was_opening;
