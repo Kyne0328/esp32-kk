@@ -451,5 +451,38 @@ function paintReadout(){
 function frame(now){const frameMs=clamp(now-last,0,50);demoFrame(now);current=nominalMotion(now,frameMs);shown=keepRequestedHemisphere(displayVariation(now,current),to);updateMouseFrame(frameMs,now);last=now;
  if(now-historyTick>=20){history.push({x:round(shown.x),y:round(shown.y)});if(history.length>150)history.shift();historyTick=now;}
  paintStick(now);paintAim(now);paintHistory();paintReadout();requestAnimationFrame(frame);}
+// Integration with the desktop shell. These messages only transfer local
+// tuning values; no browser input or synthetic variation is sent to a device.
+const supportedTuning = {
+  attack: "wasd_attack_ms",
+  release: "wasd_release_ms",
+  "walk-percent": "walk_percent",
+  "mouse-smoothing": "mouse_smoothing_ms",
+  "mouse-curve": "mouse_curve_strength",
+  "mouse-ads": "ads_percent"
+};
+window.addEventListener("message", event => {
+  if (event.source !== window.parent || event.origin !== window.location.origin) return;
+  const message = event.data;
+  if (!message || typeof message.type !== "string") return;
+  if (message.type === "lab-load-profile" && message.profile) {
+    const p = message.profile;
+    for (const [id, key] of Object.entries(supportedTuning)) {
+      const control = $(id);
+      if (!control || !Number.isFinite(Number(p[key]))) continue;
+      const requested = Number(p[key]);
+      control.value = Math.max(Number(control.min), Math.min(Number(control.max), requested));
+      control.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    modeSet(p.wasd_smoothing ? "smooth" : "instant");
+  } else if (message.type === "lab-export") {
+    const tuning = {};
+    for (const [id, key] of Object.entries(supportedTuning)) {
+      tuning[key] = Number($(id).value);
+    }
+    window.parent.postMessage({ type: "lab-compatible-tuning", tuning },
+                              window.location.origin);
+  }
+});
 updateButtons();updateBindings();requestAnimationFrame(frame);
 })();
