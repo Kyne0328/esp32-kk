@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "../firmware/main/xinput_report.h"
+#include "../firmware/main/gamepad_axis.h"
 
 static void test_neutral(void)
 {
@@ -38,6 +39,17 @@ static void test_axes_buttons_triggers(void)
     assert((r[2] & 0x0f) == 0);
 }
 
+static void test_axis_transport_scaling(void)
+{
+    assert(gamepad_axis_to_ble_u16(-32767) == 0);
+    assert(gamepad_axis_to_ble_u16(0) == 32768);
+    assert(gamepad_axis_to_ble_u16(32767) == UINT16_MAX);
+    assert(gamepad_axis_to_legacy_i8(-32767) == -127);
+    assert(gamepad_axis_to_legacy_i8(0) == 0);
+    assert(gamepad_axis_to_legacy_i8(32767) == 127);
+    assert(gamepad_axis_to_usb(-32767, true) == 32767);
+}
+
 static void test_button_layout(void)
 {
     const uint8_t byte2[12] = {0, 0, 0x80, 0, 0x40, 0, 0, 0, 0, 0, 0x20, 0x10};
@@ -55,6 +67,7 @@ int main(void)
 {
     test_neutral();
     test_axes_buttons_triggers();
+    test_axis_transport_scaling();
     test_button_layout();
     puts("XInput report codec tests passed");
     return 0;
