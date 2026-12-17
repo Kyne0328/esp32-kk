@@ -239,9 +239,11 @@ static void mapper_task(void *arg)
     }
 
     input_vector_transition_t left_stick;
-    input_transition_t ads;
+    input_transition_t ads, trigger_l, trigger_r;
     input_vector_transition_init(&left_stick, 0, 0);
     input_transition_init(&ads, 100);
+    input_transition_init(&trigger_l, 0);
+    input_transition_init(&trigger_r, 0);
 
     gamepad_state_t prev_logged = {0};
     int64_t last_log_us = 0;
@@ -265,6 +267,8 @@ static void mapper_task(void *arg)
         IO_TAKE_STATE(&in);
 
         if (IO_SERVICE_MODE()) {
+            input_transition_init(&trigger_l, 0);
+            input_transition_init(&trigger_r, 0);
 #if CONFIG_APP_BLE_CONFIG
             ble_config_telemetry_t telemetry = {
                 .passthrough = true,
@@ -342,6 +346,17 @@ static void mapper_task(void *arg)
         }
         if (now < wheel_up_until) out.buttons |= button_bit(profile.wheel_up_button);
         if (now < wheel_down_until) out.buttons |= button_bit(profile.wheel_down_button);
+
+        const int16_t lt_target = (out.buttons & button_bit(2)) ? UINT8_MAX : 0;
+        const int16_t rt_target = (out.buttons & button_bit(1)) ? UINT8_MAX : 0;
+        input_transition_set_target(&trigger_l, lt_target, now,
+                                    lt_target ? CONFIG_APP_TRIGGER_ATTACK_MS
+                                              : CONFIG_APP_TRIGGER_RELEASE_MS);
+        input_transition_set_target(&trigger_r, rt_target, now,
+                                    rt_target ? CONFIG_APP_TRIGGER_ATTACK_MS
+                                              : CONFIG_APP_TRIGGER_RELEASE_MS);
+        out.lt = (uint8_t)input_transition_step(&trigger_l, now);
+        out.rt = (uint8_t)input_transition_step(&trigger_r, now);
 
 #if CONFIG_APP_DEBUG_PAD_RATE_PROBE
         static bool probe_toggle;
