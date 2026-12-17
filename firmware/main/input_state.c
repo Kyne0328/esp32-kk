@@ -1,6 +1,7 @@
 /* Shared input accumulator - see input_state.h. */
 
 #include "input_state.h"
+#include "input_accumulator.h"
 
 #include <string.h>
 
@@ -50,9 +51,9 @@ void input_state_accum_mouse(uint8_t buttons, int32_t dx, int32_t dy, int32_t wh
     taskENTER_CRITICAL(&s_mux);
     s_state.mouse_connected = true;
     s_state.mouse_buttons = buttons;
-    s_state.mouse_dx += dx;
-    s_state.mouse_dy += dy;
-    s_state.mouse_wheel += wheel;
+    s_state.mouse_dx = input_accum_saturating_add(s_state.mouse_dx, dx);
+    s_state.mouse_dy = input_accum_saturating_add(s_state.mouse_dy, dy);
+    s_state.mouse_wheel = input_accum_saturating_add(s_state.mouse_wheel, wheel);
     taskEXIT_CRITICAL(&s_mux);
 }
 
