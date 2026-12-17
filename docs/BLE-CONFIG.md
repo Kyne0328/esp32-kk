@@ -13,6 +13,7 @@ only; game input still travels over the existing USB/UART path.
 | Selected profile tuning | `f3641402-00b0-4240-ba50-05ca45bf8abc` |
 | Selected profile bindings | `f3641403-00b0-4240-ba50-05ca45bf8abc` |
 | Control | `f3641404-00b0-4240-ba50-05ca45bf8abc` |
+| Motion tuning (protocol v2) | `f3641406-00b0-4240-ba50-05ca45bf8abc` |
 | Telemetry | `f3641405-00b0-4240-ba50-05ca45bf8abc` |
 
 All multi-byte integers are little-endian. Writable payloads are 20 bytes or less, so the
@@ -121,3 +122,34 @@ game input. Its GATT characteristics are not application-authenticated. Keep
 `APP_BLE_CONFIG=n` if the device will be used in an environment where nearby BLE clients must
 not be able to change controller settings. A future protocol revision can add authenticated
 pairing without changing the USB controller path.
+
+## Motion tuning extension (BLE protocol v2)
+
+The original 20-byte settings and 15-byte bindings characteristic remain
+unchanged. Protocol v2 exposes a separate 11-byte encrypted-write characteristic:
+
+| Offset | Field | Encoding |
+|---|---|---|
+| 0 | Profile index | u8, 0..2 |
+| 1 | WASD steering model | u8, 0 timed arc, 1 spring/speed limit |
+| 2–3 | Turn duration | u16 LE, 0..320 ms |
+| 4 | Easing blend | u8, 0 linear through 100 smoothstep |
+| 5–6 | Maximum turning rate | u16 LE, 90..1440 degrees/second |
+| 7–8 | Spring response | u16 LE, 15..240 milliseconds |
+| 9–10 | Radial speed | u16 LE, full-stick units/second × 100 (100..1200) |
+
+The Windows app reads this characteristic only when available. Protocol v1
+firmware still supports the older settings and mapping controls, while v2-only
+motion controls are disabled. Saved v3 NVS profiles are migrated to version 4:
+existing bindings, sensitivities, and profile selections survive, and the old
+`profiles_v3` key is left intact for recovery.
+
+The embedded Input Lab has additional **preview-only** controls for synthetic
+opening angular variation, settling, held drift, and variation pace. Those
+controls never affect the USB/BLE gamepad report path. In the lab, **Apply
+compatible tuning** copies real settings only (not synthetic movement).
+
+The BLE settings characteristic and all writable control/configuration
+characteristics require an encrypted BLE link; first-time Just Works pairing
+still does not authenticate the owner's identity.
+
