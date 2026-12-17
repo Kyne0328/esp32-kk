@@ -1054,3 +1054,32 @@ select {
     animation-iteration-count: 1 !important;
   }
 }
+
+/* Embedded input laboratory: isolated simulator styles, shared desktop navigation. */
+.lab-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  margin-bottom: 15px;
+}
+.lab-status { flex: 1 1 320px; display: flex; flex-direction: column; gap: 3px; }
+.lab-status strong { color: var(--text); font-size: 13px; }
+.lab-status span { font-size: 12px; color: var(--muted); }
+.lab-frame {
+  display: block;
+  width: 100%;
+  height: min(82vh, 1020px);
+  min-height: 500px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: #0b1017;
+}
+.lab-foot { margin: 10px 2px 0; }
+@media (max-width: 1000px) {
+  .lab-frame { min-height: 520px; height: 78vh; }
+}
