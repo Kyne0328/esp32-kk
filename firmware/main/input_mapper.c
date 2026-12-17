@@ -55,7 +55,7 @@
 static const char *TAG = "mapper";
 
 #define AXIS_MAX GAMEPAD_AXIS_MAX
-#define EMA_FRAC 4096
+#define EMA_FRAC INPUT_MOUSE_EMA_Q12_ONE
 
 /* USB HID Keyboard/Keypad usages. */
 #define KEY_A     0x04
@@ -100,51 +100,47 @@ static int16_t clamp_i16(int32_t v)
     return (int16_t)v;
 }
 
-static uint32_t ema_ticks_for_ms(uint16_t smoothing_ms)
-{
-    if (smoothing_ms == 0) {
-        return 0;
-    }
-    uint32_t ticks = ((uint32_t)CONFIG_APP_REPORT_RATE_HZ * smoothing_ms) / 1000u;
-    return ticks ? ticks : 1;
-}
-
-static int32_t ema_step(int32_t *ema, int32_t sample, uint16_t smoothing_ms)
-{
-    const uint32_t ticks = ema_ticks_for_ms(smoothing_ms);
-    if (ticks == 0) {
-        *ema = sample * EMA_FRAC;
-        return *ema;
-    }
-
-    *ema += ((sample * EMA_FRAC) - *ema) / (int32_t)ticks;
-    if (sample == 0 && *ema > -EMA_FRAC && *ema < EMA_FRAC) {
-        *ema = 0;
-    }
-    return *ema;
-}
+static int64_t s_last_mouse_tick_us;
 
 static void stick_from_mouse(const hid_input_state_t *st, const bridge_profile_t *profile,
-                             int16_t *out_x, int16_t *out_y, bool *saturated)
+                             int64_t now_us, int16_t *out_x, int16_t *out_y,
+                             bool *saturated)
 {
     int32_t div = profile->mouse_scale_div;
     if (div < 1) div = 1;
 
-    const int64_t denom = (int64_t)div * 400 * EMA_FRAC;
-    const int32_t ema_x = ema_step(&s_ema_x, st->mouse_dx, profile->mouse_smoothing_ms);
-    const int32_t ema_y = ema_step(&s_ema_y, st->mouse_dy, profile->mouse_smoothing_ms);
+    const uint32_t nominal_us = 1000000u / CONFIG_APP_REPORT_RATE_HZ;
+    const int64_t elapsed = s_last_mouse_tick_us ? now_us - s_last_mouse_tick_us
+                                                 : (int64_t)nominal_us;
+    s_last_mouse_tick_us = now_us;
+    const uint32_t elapsed_us = elapsed <= 0 ? 250u :
+                                elapsed >= 250000 ? 250000u : (uint32_t)elapsed;
+    const int32_t ema_x = input_mouse_ema_step(&s_ema_x, st->mouse_dx,
+                                               elapsed_us, nominal_us,
+                                               profile->mouse_smoothing_ms);
+    const int32_t ema_y = input_mouse_ema_step(&s_ema_y, st->mouse_dy,
+                                               elapsed_us, nominal_us,
+                                               profile->mouse_smoothing_ms);
 
-    int32_t raw_x = (int32_t)(((int64_t)ema_x * AXIS_MAX * CONFIG_APP_REPORT_RATE_HZ) / denom);
-    int32_t raw_y = (int32_t)(((int64_t)ema_y * AXIS_MAX * CONFIG_APP_REPORT_RATE_HZ) / denom);
+    const int64_t denom = (int64_t)div * 400 * EMA_FRAC;
+    int64_t raw_x = ((int64_t)ema_x * AXIS_MAX * CONFIG_APP_REPORT_RATE_HZ) / denom;
+    int64_t raw_y = ((int64_t)ema_y * AXIS_MAX * CONFIG_APP_REPORT_RATE_HZ) / denom;
     if (saturated) {
         *saturated = raw_x > AXIS_MAX || raw_x < -AXIS_MAX ||
                      raw_y > AXIS_MAX || raw_y < -AXIS_MAX;
     }
 
-    /* Preserve the raw X:Y ratio until the radial clamp. Per-axis clamping first would
-     * bend fast diagonal mouse movement toward 45 degrees. */
-    int16_t x = clamp_i16(raw_x);
-    int16_t y = clamp_i16(raw_y);
+    /* Bring both axes into int16 range by the SAME divisor to preserve direction
+     * even when one component greatly exceeds full stick deflection. */
+    const int64_t max_x = raw_x < 0 ? -raw_x : raw_x;
+    const int64_t max_y = raw_y < 0 ? -raw_y : raw_y;
+    const int64_t peak = max_x > max_y ? max_x : max_y;
+    if (peak > INT16_MAX) {
+        raw_x = raw_x * INT16_MAX / peak;
+        raw_y = raw_y * INT16_MAX / peak;
+    }
+    int16_t x = (int16_t)raw_x;
+    int16_t y = (int16_t)raw_y;
     input_shape_radial(&x, &y, AXIS_MAX, profile->mouse_curve_strength);
     *out_x = x;
     *out_y = y;
@@ -298,7 +294,7 @@ static void mapper_task(void *arg)
         set_wasd_axes(&in, &profile, now, &left_stick, &out.lx, &out.ly);
 
         bool saturated = false;
-        stick_from_mouse(&in, &profile, &out.rx, &out.ry, &saturated);
+        stick_from_mouse(&in, &profile, now, &out.rx, &out.ry, &saturated);
         mouse_saturated += saturated ? 1u : 0u;
 
         const int16_t ads_target = (in.mouse_buttons & 0x02) ? profile.ads_percent : 100;
