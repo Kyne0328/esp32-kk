@@ -264,28 +264,62 @@ esp_err_t bridge_profiles_init(void)
     const esp_err_t read_result = nvs_get_blob(h, NVS_PROFILES, &candidate, &size);
     const bool store_loaded = read_result == ESP_OK &&
                               size == sizeof(candidate) && store_valid(&candidate);
+    bool migrated = false;
     if (store_loaded) {
         taskENTER_CRITICAL(&s_mux);
         s_store = candidate;
         taskEXIT_CRITICAL(&s_mux);
         ESP_LOGI(TAG, "loaded runtime profiles from NVS");
-    } else {
-        /* Do not silently reinterpret a stale or corrupted schema. Preserve the
-         * old blob so a future migration or manual recovery can inspect it. */
-        ESP_LOGW(TAG, "profiles in NVS unavailable or incompatible (err=%s, bytes=%u, "
-                      "expected=%u); using defaults without overwriting saved data",
-                 esp_err_to_name(read_result), (unsigned)size,
-                 (unsigned)sizeof(candidate));
+    } else if (read_result == ESP_ERR_NVS_NOT_FOUND) {
+        profile_store_v3_t legacy;
+        size_t legacy_size = sizeof(legacy);
+        if (nvs_get_blob(h, NVS_PROFILES_V3, &legacy, &legacy_size) == ESP_OK &&
+            legacy_size == sizeof(legacy) && legacy.version == 3) {
+            profile_store_t restored;
+            taskENTER_CRITICAL(&s_mux);
+            restored = s_store; /* start from valid v4 defaults */
+            taskEXIT_CRITICAL(&s_mux);
+            for (uint8_t i = 0; i < BRIDGE_PROFILE_COUNT; ++i) {
+                /* The old layout is the prefix of the new profile. Keep the
+                 * new v4 tuning defaults while restoring all v3 choices. */
+                memcpy(&restored.profiles[i], &legacy.profiles[i],
+                       sizeof(bridge_profile_v3_t));
+            }
+            if (store_valid(&restored)) {
+                taskENTER_CRITICAL(&s_mux);
+                s_store = restored;
+                taskEXIT_CRITICAL(&s_mux);
+                migrated = true;
+                ESP_LOGI(TAG, "migrated saved v3 profiles to v4 defaults");
+            }
+        }
+    }
+
+    if (!store_loaded && !migrated) {
+        /* An incompatible or corrupted blob is left untouched. */
+        ESP_LOGW(TAG, "saved profiles unavailable/incompatible (err=%s, size=%u); "
+                      "using firmware defaults",
+                 esp_err_to_name(read_result), (unsigned)size);
     }
 
     uint8_t active = 1;
-    if (store_loaded && nvs_get_u8(h, "active", &active) == ESP_OK &&
+    if ((store_loaded || migrated) &&
+        nvs_get_u8(h, "active", &active) == ESP_OK &&
         active < BRIDGE_PROFILE_COUNT) {
         taskENTER_CRITICAL(&s_mux);
         s_active = active;
         taskEXIT_CRITICAL(&s_mux);
     }
     nvs_close(h);
+
+    if (migrated) {
+        /* Keep the legacy key for recovery; write an independent v4 blob. */
+        const esp_err_t save_err = bridge_profiles_save();
+        if (save_err != ESP_OK) {
+            ESP_LOGW(TAG, "v3 migration loaded but v4 save failed: %s",
+                     esp_err_to_name(save_err));
+        }
+    }
 
     bridge_profile_t profile;
     bridge_profile_get_active(&profile);
