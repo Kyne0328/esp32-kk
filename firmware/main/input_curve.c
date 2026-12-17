@@ -21,6 +21,39 @@ static uint32_t isqrt_u32(uint32_t n)
     return x;
 }
 
+int32_t input_mouse_ema_step(int32_t *current_q, int32_t delta,
+                              uint32_t elapsed_us, uint32_t nominal_us,
+                              uint16_t smoothing_ms)
+{
+    if (!current_q) return 0;
+    if (elapsed_us < 250u) elapsed_us = 250u;
+    if (elapsed_us > 250000u) elapsed_us = 250000u;
+    if (!nominal_us) nominal_us = 1000u;
+
+    /* Cap implausible input bursts before multiplying through the fixed-point
+     * pipeline. The remaining representable range still exceeds full stick deflection. */
+    const int64_t max_target = (int64_t)65536 * INPUT_MOUSE_EMA_Q12_ONE;
+    int64_t target = ((int64_t)delta * INPUT_MOUSE_EMA_Q12_ONE *
+                      nominal_us) / elapsed_us;
+    if (target > max_target) target = max_target;
+    if (target < -max_target) target = -max_target;
+
+    if (smoothing_ms == 0) {
+        *current_q = (int32_t)target;
+    } else {
+        int64_t alpha = (int64_t)elapsed_us * INPUT_CURVE_Q15_ONE /
+                        ((int64_t)smoothing_ms * 1000);
+        if (alpha > INPUT_CURVE_Q15_ONE) alpha = INPUT_CURVE_Q15_ONE;
+        const int64_t difference = target - *current_q;
+        *current_q += (int32_t)(difference * alpha / INPUT_CURVE_Q15_ONE);
+        if (delta == 0 && *current_q > -INPUT_MOUSE_EMA_Q12_ONE &&
+            *current_q < INPUT_MOUSE_EMA_Q12_ONE) {
+            *current_q = 0;
+        }
+    }
+    return *current_q;
+}
+
 void input_transition_init(input_transition_t *t, int16_t value)
 {
     if (!t) {
