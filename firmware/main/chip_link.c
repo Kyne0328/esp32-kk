@@ -211,9 +211,12 @@ void chip_link_send_mouse(uint8_t buttons, int32_t dx, int32_t dy, int32_t wheel
     evt.mouse.dy = clamp16(dy);
     evt.mouse.wheel = (int8_t)(wheel > 127 ? 127 : (wheel < -128 ? -128 : wheel));
     /* Do not block callbacks or discard relative movement on queue saturation. */
-    const bool queued = xQueueSend(s_tx_queue, &evt, 0) == pdTRUE;
-    if (!queued) {
-        s_queue_spills++;
+    bool queued = false;
+    if (!s_mouse_backlog_pending) {
+        queued = xQueueSend(s_tx_queue, &evt, 0) == pdTRUE;
+        if (!queued) {
+            s_queue_spills++;
+        }
     }
     const int32_t remaining_x = queued ? dx - evt.mouse.dx : dx;
     const int32_t remaining_y = queued ? dy - evt.mouse.dy : dy;
@@ -310,7 +313,11 @@ static void sender_task(void *arg)
             }
         }
 
-        flush_mouse_backlog();
+        /* Queued reports predate spilled movement. Drain them first to avoid
+         * reversing the order of a fast mouse flick under queue pressure. */
+        if (uxQueueMessagesWaiting(s_tx_queue) == 0) {
+            flush_mouse_backlog();
+        }
 
         int64_t now = esp_timer_get_time();
         if (now - last_keepalive_us >= LINK_KEEPALIVE_MS * 1000) {
