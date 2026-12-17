@@ -32,6 +32,8 @@ typedef struct {
     int16_t ry;
     uint16_t buttons;
     uint8_t dpad;
+    uint8_t lt; /* Analog left trigger, 0..255; button 2 remains the binding source. */
+    uint8_t rt; /* Analog right trigger, 0..255; button 1 remains the binding source. */
 } gamepad_state_t;
 
 #ifdef __cplusplus
