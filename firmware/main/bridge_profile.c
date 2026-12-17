@@ -221,16 +221,26 @@ esp_err_t bridge_profiles_init(void)
 
     profile_store_t candidate;
     size_t size = sizeof(candidate);
-    if (nvs_get_blob(h, NVS_PROFILES, &candidate, &size) == ESP_OK &&
-        size == sizeof(candidate) && store_valid(&candidate)) {
+    const esp_err_t read_result = nvs_get_blob(h, NVS_PROFILES, &candidate, &size);
+    const bool store_loaded = read_result == ESP_OK &&
+                              size == sizeof(candidate) && store_valid(&candidate);
+    if (store_loaded) {
         taskENTER_CRITICAL(&s_mux);
         s_store = candidate;
         taskEXIT_CRITICAL(&s_mux);
         ESP_LOGI(TAG, "loaded runtime profiles from NVS");
+    } else {
+        /* Do not silently reinterpret a stale or corrupted schema. Preserve the
+         * old blob so a future migration or manual recovery can inspect it. */
+        ESP_LOGW(TAG, "profiles in NVS unavailable or incompatible (err=%s, bytes=%u, "
+                      "expected=%u); using defaults without overwriting saved data",
+                 esp_err_to_name(read_result), (unsigned)size,
+                 (unsigned)sizeof(candidate));
     }
 
     uint8_t active = 1;
-    if (nvs_get_u8(h, "active", &active) == ESP_OK && active < BRIDGE_PROFILE_COUNT) {
+    if (store_loaded && nvs_get_u8(h, "active", &active) == ESP_OK &&
+        active < BRIDGE_PROFILE_COUNT) {
         taskENTER_CRITICAL(&s_mux);
         s_active = active;
         taskEXIT_CRITICAL(&s_mux);
