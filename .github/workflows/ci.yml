@@ -17,6 +17,8 @@ jobs:
         run: bash scripts/test-native.sh
       - name: Documentation links
         run: python3 scripts/check_doc_links.py
+      - name: Desktop JavaScript syntax
+        run: node --check config-app/ui/app.js
 
   firmware:
     runs-on: ubuntu-latest
