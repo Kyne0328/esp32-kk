@@ -124,7 +124,7 @@ static int32_t lerp_q15(int32_t start, int32_t target, int64_t progress)
 }
 
 /* Reuse the same ease-in/out timing as the existing scalar transitions. */
-static int64_t smooth_progress_q15(int64_t elapsed_us, uint32_t duration_ms)
+static int64_t smooth_progress_q15(int64_t elapsed_us, uint32_t duration_ms, uint8_t ease)
 {
     const int64_t duration_us = (int64_t)duration_ms * 1000;
     if (duration_us <= 0 || elapsed_us >= duration_us) {
@@ -135,7 +135,10 @@ static int64_t smooth_progress_q15(int64_t elapsed_us, uint32_t duration_ms)
     }
     const int64_t q = elapsed_us * INPUT_CURVE_Q15_ONE / duration_us;
     const int64_t q2 = q * q / INPUT_CURVE_Q15_ONE;
-    return q2 * (3 * INPUT_CURVE_Q15_ONE - 2 * q) / INPUT_CURVE_Q15_ONE;
+    const int64_t smoothed = q2 * (3 * INPUT_CURVE_Q15_ONE - 2 * q) /
+                              INPUT_CURVE_Q15_ONE;
+    if (ease > 100) ease = 100;
+    return (smoothed * ease + q * (100 - ease)) / 100;
 }
 
 void input_vector_transition_init(input_vector_transition_t *t, int16_t x, int16_t y)
@@ -144,7 +147,14 @@ void input_vector_transition_init(input_vector_transition_t *t, int16_t x, int16
     *t = (input_vector_transition_t){
         .start_x = x, .start_y = y, .target_x = x, .target_y = y,
         .current_x = x, .current_y = y,
+        .ease_percent = 100,
     };
+}
+
+void input_vector_transition_set_ease(input_vector_transition_t *t, uint8_t percent)
+{
+    if (!t) return;
+    t->ease_percent = percent > 100 ? 100 : percent;
 }
 
 void input_vector_transition_step(input_vector_transition_t *t, int64_t now_us,
@@ -159,7 +169,7 @@ void input_vector_transition_step(input_vector_transition_t *t, int64_t now_us,
             t->current_y = t->target_y;
             t->active = false;
         } else if (elapsed_us > 0) {
-            const int64_t progress = smooth_progress_q15(elapsed_us, t->duration_ms);
+            const int64_t progress = smooth_progress_q15(elapsed_us, t->duration_ms, t->ease_percent);
             const int32_t from_mag = (int32_t)isqrt_u32(
                 (uint32_t)((int32_t)t->start_x * t->start_x +
                            (int32_t)t->start_y * t->start_y));

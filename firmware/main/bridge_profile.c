@@ -1,6 +1,7 @@
 #include "bridge_profile.h"
 
 #include <string.h>
+#include <stddef.h>
 
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -20,12 +21,39 @@
 
 static const char *TAG = "profile";
 static const char *NVS_NS = "bridge_cfg";
-static const char *NVS_PROFILES = "profiles_v3";
+static const char *NVS_PROFILES = "profiles_v4";
+static const char *NVS_PROFILES_V3 = "profiles_v3";
 
 typedef struct {
     uint32_t version;
     bridge_profile_t profiles[BRIDGE_PROFILE_COUNT];
 } profile_store_t;
+
+/* Exact persisted v3 layout, before the motion fields were appended. */
+typedef struct {
+    char name[12];
+    bool wasd_smoothing;
+    uint16_t wasd_attack_ms;
+    uint16_t wasd_release_ms;
+    uint8_t walk_percent;
+    uint16_t mouse_scale_div;
+    uint16_t mouse_smoothing_ms;
+    uint8_t mouse_curve_strength;
+    uint8_t ads_percent;
+    uint16_t ads_blend_ms;
+    uint8_t wheel_up_button;
+    uint8_t wheel_down_button;
+    uint16_t wheel_pulse_ms;
+    bridge_binding_t bindings[BRIDGE_BINDING_COUNT];
+} bridge_profile_v3_t;
+
+typedef struct {
+    uint32_t version;
+    bridge_profile_v3_t profiles[BRIDGE_PROFILE_COUNT];
+} profile_store_v3_t;
+
+_Static_assert(offsetof(bridge_profile_t, wasd_model) >= sizeof(bridge_profile_v3_t),
+               "legacy profile size must fit in new profile layout");
 
 static profile_store_t s_store;
 static uint8_t s_active;
@@ -52,6 +80,12 @@ static bridge_profile_t make_profile(const char *name, bool wasd_smoothing,
         .wheel_up_button = CONFIG_APP_WHEEL_UP_BUTTON,
         .wheel_down_button = CONFIG_APP_WHEEL_DOWN_BUTTON,
         .wheel_pulse_ms = CONFIG_APP_WHEEL_PULSE_MS,
+        .wasd_model = 0,
+        .wasd_turn_ms = attack_ms,
+        .wasd_ease_percent = 100,
+        .wasd_rotation_dps = 540,
+        .wasd_spring_response_ms = 90,
+        .wasd_radial_speed_x100 = 600,
         .bindings = {
             BIND(BRIDGE_BIND_MOUSE_BUTTON, 0x01, CONFIG_APP_BIND_MOUSE1_BUTTON),
             BIND(BRIDGE_BIND_MOUSE_BUTTON, 0x02, CONFIG_APP_BIND_MOUSE2_BUTTON),
@@ -138,7 +172,13 @@ static bool profile_valid(const bridge_profile_t *p)
         p->ads_blend_ms > 250 ||
         p->wheel_up_button > 12 ||
         p->wheel_down_button > 12 ||
-        p->wheel_pulse_ms < 1 || p->wheel_pulse_ms > 250) {
+        p->wheel_pulse_ms < 1 || p->wheel_pulse_ms > 250 ||
+        p->wasd_model > 1 ||
+        p->wasd_turn_ms > 320 ||
+        p->wasd_ease_percent > 100 ||
+        p->wasd_rotation_dps < 90 || p->wasd_rotation_dps > 1440 ||
+        p->wasd_spring_response_ms < 15 || p->wasd_spring_response_ms > 240 ||
+        p->wasd_radial_speed_x100 < 100 || p->wasd_radial_speed_x100 > 1200) {
         return false;
     }
 
@@ -224,28 +264,62 @@ esp_err_t bridge_profiles_init(void)
     const esp_err_t read_result = nvs_get_blob(h, NVS_PROFILES, &candidate, &size);
     const bool store_loaded = read_result == ESP_OK &&
                               size == sizeof(candidate) && store_valid(&candidate);
+    bool migrated = false;
     if (store_loaded) {
         taskENTER_CRITICAL(&s_mux);
         s_store = candidate;
         taskEXIT_CRITICAL(&s_mux);
         ESP_LOGI(TAG, "loaded runtime profiles from NVS");
-    } else {
-        /* Do not silently reinterpret a stale or corrupted schema. Preserve the
-         * old blob so a future migration or manual recovery can inspect it. */
-        ESP_LOGW(TAG, "profiles in NVS unavailable or incompatible (err=%s, bytes=%u, "
-                      "expected=%u); using defaults without overwriting saved data",
-                 esp_err_to_name(read_result), (unsigned)size,
-                 (unsigned)sizeof(candidate));
+    } else if (read_result == ESP_ERR_NVS_NOT_FOUND) {
+        profile_store_v3_t legacy;
+        size_t legacy_size = sizeof(legacy);
+        if (nvs_get_blob(h, NVS_PROFILES_V3, &legacy, &legacy_size) == ESP_OK &&
+            legacy_size == sizeof(legacy) && legacy.version == 3) {
+            profile_store_t restored;
+            taskENTER_CRITICAL(&s_mux);
+            restored = s_store; /* start from valid v4 defaults */
+            taskEXIT_CRITICAL(&s_mux);
+            for (uint8_t i = 0; i < BRIDGE_PROFILE_COUNT; ++i) {
+                /* The old layout is the prefix of the new profile. Keep the
+                 * new v4 tuning defaults while restoring all v3 choices. */
+                memcpy(&restored.profiles[i], &legacy.profiles[i],
+                       sizeof(bridge_profile_v3_t));
+            }
+            if (store_valid(&restored)) {
+                taskENTER_CRITICAL(&s_mux);
+                s_store = restored;
+                taskEXIT_CRITICAL(&s_mux);
+                migrated = true;
+                ESP_LOGI(TAG, "migrated saved v3 profiles to v4 defaults");
+            }
+        }
+    }
+
+    if (!store_loaded && !migrated) {
+        /* An incompatible or corrupted blob is left untouched. */
+        ESP_LOGW(TAG, "saved profiles unavailable/incompatible (err=%s, size=%u); "
+                      "using firmware defaults",
+                 esp_err_to_name(read_result), (unsigned)size);
     }
 
     uint8_t active = 1;
-    if (store_loaded && nvs_get_u8(h, "active", &active) == ESP_OK &&
+    if ((store_loaded || migrated) &&
+        nvs_get_u8(h, "active", &active) == ESP_OK &&
         active < BRIDGE_PROFILE_COUNT) {
         taskENTER_CRITICAL(&s_mux);
         s_active = active;
         taskEXIT_CRITICAL(&s_mux);
     }
     nvs_close(h);
+
+    if (migrated) {
+        /* Keep the legacy key for recovery; write an independent v4 blob. */
+        const esp_err_t save_err = bridge_profiles_save();
+        if (save_err != ESP_OK) {
+            ESP_LOGW(TAG, "v3 migration loaded but v4 save failed: %s",
+                     esp_err_to_name(save_err));
+        }
+    }
 
     bridge_profile_t profile;
     bridge_profile_get_active(&profile);

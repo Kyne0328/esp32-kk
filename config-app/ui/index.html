@@ -41,6 +41,10 @@
           <span class="nav-glyph" aria-hidden="true">⌘</span>
           <span>Mappings</span>
         </button>
+        <button class="nav-item" data-view="lab" type="button">
+          <span class="nav-glyph" aria-hidden="true">◉</span>
+          <span>Input Lab</span>
+        </button>
         <button class="nav-item" data-view="diagnostics" type="button">
           <span class="nav-glyph" aria-hidden="true">⌁</span>
           <span>Diagnostics</span>
@@ -110,7 +114,7 @@
               </span>
               <output id="wasd-attack-value" for="wasd-attack">20 ms</output>
             </label>
-            <input id="wasd-attack" class="range" type="range" min="0" max="100" step="1" value="20" />
+            <input id="wasd-attack" class="range" type="range" min="0" max="250" step="1" value="20" />
 
             <label class="control-row" for="wasd-release">
               <span>
@@ -119,7 +123,7 @@
               </span>
               <output id="wasd-release-value" for="wasd-release">10 ms</output>
             </label>
-            <input id="wasd-release" class="range" type="range" min="0" max="100" step="1" value="10" />
+            <input id="wasd-release" class="range" type="range" min="0" max="250" step="1" value="10" />
 
             <label class="control-row" for="walk-percent">
               <span>
@@ -129,6 +133,39 @@
               <output id="walk-percent-value" for="walk-percent">45%</output>
             </label>
             <input id="walk-percent" class="range" type="range" min="1" max="100" step="1" value="45" />
+          </article>
+
+          <article class="panel steering-panel">
+            <div class="panel-heading">
+              <div>
+                <span class="panel-kicker">Motion engine · BLE protocol v2</span>
+                <h3>Steering dynamics</h3>
+              </div>
+              <span id="motion-support" class="field-hint">Connect a compatible bridge</span>
+            </div>
+            <div class="select-row motion-model-row">
+              <label for="wasd-model">Model</label>
+              <select id="wasd-model" class="motion-v2" disabled>
+                <option value="0">Timed arc</option>
+                <option value="1">Spring + speed limit</option>
+              </select>
+            </div>
+            <p class="field-hint">Timed arc follows a fixed transition duration; spring steering uses speed limits and continuous response. Both preserve WASD intent without injecting random motion.</p>
+            <div id="arc-tuning" class="tuning-stack">
+              <label class="control-row" for="wasd-turn"><span><strong>Turn duration</strong><small>W → W+D, diagonal to cardinal</small></span><output id="wasd-turn-value" for="wasd-turn">90 ms</output></label>
+              <input class="range motion-v2" id="wasd-turn" type="range" min="0" max="320" step="5" value="90" disabled />
+              <label class="control-row" for="wasd-ease"><span><strong>Acceleration / deceleration</strong><small>0% linear · 100% smoothstep</small></span><output id="wasd-ease-value" for="wasd-ease">100%</output></label>
+              <input class="range motion-v2" id="wasd-ease" type="range" min="0" max="100" step="5" value="100" disabled />
+            </div>
+            <div id="spring-tuning" class="tuning-stack" hidden>
+              <label class="control-row" for="rotation-rate"><span><strong>Maximum turning rate</strong><small>Angular speed cap</small></span><output id="rotation-rate-value" for="rotation-rate">540°/s</output></label>
+              <input class="range motion-v2" id="rotation-rate" type="range" min="90" max="1440" step="30" value="540" disabled />
+              <label class="control-row" for="spring-response"><span><strong>Steering acceleration</strong><small>Response time for speed changes</small></span><output id="spring-response-value" for="spring-response">90 ms</output></label>
+              <input class="range motion-v2" id="spring-response" type="range" min="15" max="240" step="5" value="90" disabled />
+              <label class="control-row" for="radial-speed"><span><strong>Maximum radial speed</strong><small>Outward and return speed</small></span><output id="radial-speed-value" for="radial-speed">6.0×/s</output></label>
+              <input class="range motion-v2" id="radial-speed" type="range" min="100" max="1200" step="50" value="600" disabled />
+            </div>
+            <p class="field-hint">Motion options require updated firmware. Changing them updates the active profile through the encrypted BLE settings channel.</p>
           </article>
 
           <article class="panel stick-panel">
@@ -185,7 +222,7 @@
               </span>
               <output id="mouse-smoothing-value" for="mouse-smoothing">50 ms</output>
             </label>
-            <input id="mouse-smoothing" class="range" type="range" min="0" max="200" step="1" value="50" />
+            <input id="mouse-smoothing" class="range" type="range" min="0" max="250" step="1" value="50" />
           </article>
 
           <article class="panel curve-panel">
@@ -271,6 +308,27 @@
             <input id="wheel-pulse" class="range" type="range" min="1" max="150" step="1" value="30" />
           </article>
         </div>
+      </section>
+
+      <section id="view-lab" class="view" aria-labelledby="lab-title">
+        <div class="view-heading">
+          <div>
+            <p class="eyebrow">Offline visualization</p>
+            <h2 id="lab-title">Input Lab</h2>
+            <p>Experiment with left-stick steering, mouse response and button mappings. The lab is a local preview; only supported settings can be applied to the connected bridge.</p>
+          </div>
+        </div>
+        <div class="lab-toolbar">
+          <div class="lab-status">
+            <strong>Simulation / device settings are separate</strong>
+            <span>The laboratory's opening variation and drifting angles never affect the real USB or BLE controller.</span>
+          </div>
+          <button class="button button-secondary" id="lab-sync" type="button">Load device values</button>
+          <button class="button button-primary" id="lab-import" type="button" disabled>Apply compatible tuning</button>
+        </div>
+        <iframe class="lab-frame" id="lab-frame" title="Interactive keyboard, mouse and analog-stick laboratory"
+          src="./lab/index.html" loading="lazy"></iframe>
+        <p class="field-hint lab-foot">Compatible tuning: WASD attack, release and walk strength; mouse smoothing, response curve and ADS sensitivity. Other lab controls are visual-only until a corresponding firmware setting exists.</p>
       </section>
 
       <section id="view-diagnostics" class="view" aria-labelledby="diagnostics-title">

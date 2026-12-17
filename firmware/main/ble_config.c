@@ -47,6 +47,9 @@ static ble_uuid128_t s_control_uuid = BLE_UUID128_INIT(
 static ble_uuid128_t s_telemetry_uuid = BLE_UUID128_INIT(
     0xbc, 0x8a, 0xbf, 0x45, 0xca, 0x05, 0x50, 0xba,
     0x40, 0x42, 0xb0, 0x00, 0x05, 0x14, 0x64, 0xf3);
+static ble_uuid128_t s_motion_uuid = BLE_UUID128_INIT(
+    0xbc, 0x8a, 0xbf, 0x45, 0xca, 0x05, 0x50, 0xba,
+    0x40, 0x42, 0xb0, 0x00, 0x06, 0x14, 0x64, 0xf3);
 
 enum {
     CTRL_SELECT_EDIT = 0x01,
@@ -59,6 +62,7 @@ enum {
 #define INFO_LEN      20
 #define SETTINGS_LEN  20
 #define BINDINGS_LEN  15
+#define MOTION_LEN    11
 #define TELEMETRY_LEN 16
 
 static uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
@@ -193,6 +197,66 @@ static esp_err_t decode_bindings(const uint8_t in[BINDINGS_LEN])
         s_dirty = true;
     }
     return err;
+}
+
+/* Motion tuning is separate from the original 20-byte settings characteristic,
+ * preserving the old wire format for existing clients and ATT's default MTU. */
+static void encode_motion(uint8_t index, const bridge_profile_t *p,
+                          uint8_t out[MOTION_LEN])
+{
+    out[0] = index;
+    out[1] = p->wasd_model;
+    put_u16(&out[2], p->wasd_turn_ms);
+    out[4] = p->wasd_ease_percent;
+    put_u16(&out[5], p->wasd_rotation_dps);
+    put_u16(&out[7], p->wasd_spring_response_ms);
+    put_u16(&out[9], p->wasd_radial_speed_x100);
+}
+
+static esp_err_t decode_motion(const uint8_t in[MOTION_LEN])
+{
+    const uint8_t index = in[0];
+    bridge_profile_t p;
+    esp_err_t err = bridge_profile_get(index, &p);
+    if (err != ESP_OK) return err;
+
+    p.wasd_model = in[1];
+    p.wasd_turn_ms = get_u16(&in[2]);
+    p.wasd_ease_percent = in[4];
+    p.wasd_rotation_dps = get_u16(&in[5]);
+    p.wasd_spring_response_ms = get_u16(&in[7]);
+    p.wasd_radial_speed_x100 = get_u16(&in[9]);
+
+    err = bridge_profile_set(index, &p);
+    if (err == ESP_OK) {
+        s_edit_profile = index;
+        s_dirty = true;
+    }
+    return err;
+}
+
+static int motion_access(uint16_t conn_handle, uint16_t attr_handle,
+                         struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    (void)conn_handle;
+    (void)attr_handle;
+    (void)arg;
+    if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
+        bridge_profile_t p;
+        if (bridge_profile_get(s_edit_profile, &p) != ESP_OK) {
+            return BLE_ATT_ERR_UNLIKELY;
+        }
+        uint8_t data[MOTION_LEN];
+        encode_motion(s_edit_profile, &p, data);
+        return append_flat(ctxt->om, data, sizeof(data));
+    }
+    if (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR) {
+        uint8_t data[MOTION_LEN];
+        int rc = copy_write(ctxt, data, sizeof(data));
+        if (rc != 0) return rc;
+        return decode_motion(data) == ESP_OK ? 0 : BLE_ATT_ERR_UNLIKELY;
+    }
+    return BLE_ATT_ERR_UNLIKELY;
 }
 
 static int info_access(uint16_t conn_handle, uint16_t attr_handle,
@@ -408,6 +472,11 @@ static const struct ble_gatt_svc_def s_config_svcs[] = {
                 .uuid = &s_control_uuid.u,
                 .access_cb = control_access,
                 .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC,
+            },
+            {
+                .uuid = &s_motion_uuid.u,
+                .access_cb = motion_access,
+                .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC,
             },
             {
                 .uuid = &s_telemetry_uuid.u,

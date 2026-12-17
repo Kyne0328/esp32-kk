@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Input Lab — KBM XInput Control</title>
+<link rel="stylesheet" href="./lab.css">
+</head>
+<body>
+<main class="shell">
+<header><div><p class="eyebrow">Input laboratory · Interactive preview</p><h1 class="headtitle">Keyboard + mouse → controller <span style="color:var(--mint);font-size:.46em;letter-spacing:0;vertical-align:middle">Input Lab</span></h1><p class="sub">Tune the left stick’s steering and return response, then compare it with the mouse-driven right stick and button mappings. Hold WASD or press the on-screen controls.</p></div><div class="live">Simulation active</div></header>
+<section class="layout" aria-label="Simulator">
+<div class="panel visual"><div class="sectionhead"><h2>LEFT STICK · MOTION ANALYSIS</h2><span class="small" id="intent">No input</span></div><div class="canvas-wrap"><canvas id="stick" aria-label="Analog stick position: mint dot is actual movement, blue ring is requested direction. A fading trail shows recent motion." role="img">Animated thumbstick position</canvas></div><div class="legend"><span><i class="swatch mint"></i> Displayed output</span><span><i class="swatch blue"></i> Requested direction</span><span><i class="swatch yellow"></i> Nominal motion</span><span>↗ Motion trail</span></div><div class="metrics"><div class="metric"><span class="name">Direction</span><strong id="direction" class="readout">Center</strong></div><div class="metric"><span class="name">Output angle · target <span id="targetangle">—</span></span><strong id="angle" class="readout">—</strong></div><div class="metric"><span class="name">Deflection</span><strong id="deflection" class="readout">0%</strong></div></div><div class="motion-diagnostics" aria-label="Left stick motion readout">
+  <div class="diagnostic"><span>Output X / Y</span><strong id="output-xy">+0.000 / +0.000</strong></div>
+  <div class="diagnostic"><span>Angular error</span><strong id="angle-error">—</strong></div>
+  <div class="diagnostic"><span>Target strength</span><strong id="target-strength">0%</strong></div>
+  <div class="diagnostic"><span>Motion phase</span><strong id="motion-phase">Centered</strong></div>
+</div><p id="variationstatus" class="small readout" aria-live="off" style="margin:11px 2px 0">Per-move preview · Hold W, then change to W+D.</p></div>
+<div class="panel controls"><div class="sectionhead"><h2>MOTION TUNING</h2><span class="small">Changes apply live</span></div><div class="mode" role="group" aria-label="Motion mode"><button id="instant" aria-pressed="false">Instant / raw</button><button id="smooth" aria-pressed="true">Smooth motion</button></div>
+<div class="sectionhead" style="margin:0 0 10px"><h2>STEERING MODEL</h2><span class="small" id="model-label">Timed arc</span></div>
+<div class="mode" style="margin:0 0 13px" role="group" aria-label="Steering model"><button type="button" id="arc-model" aria-pressed="true">Timed arc</button><button type="button" id="physics-model" aria-pressed="false">Spring + speed limit</button></div>
+<p class="model-note" id="model-help">Timed arc follows a smooth two-dimensional transition. Spring mode responds continuously to rapid mid-turn changes.</p>
+<div class="tuner">
+<div><div class="sliderhead"><label for="attack">Press / acceleration</label><output id="attackout" for="attack">90 ms</output></div><input id="attack" class="slider" type="range" min="0" max="320" step="5" value="90"><small class="descr">Time to move from center toward a held direction.</small></div>
+<div><div class="sliderhead"><label for="turn">Turning speed</label><output id="turnout" for="turn">160 ms</output></div><input id="turn" class="slider" type="range" min="0" max="320" step="5" value="160"><small class="descr">Time to rotate between held directions.</small></div>
+<div><div class="sliderhead"><label for="release">Return spring</label><output id="releaseout" for="release">125 ms</output></div><input id="release" class="slider" type="range" min="0" max="320" step="5" value="125"><small class="descr">Time to settle at center after releasing keys.</small></div>
+<div><div class="sliderhead"><label for="ease">Acceleration / deceleration</label><output id="easeout" for="ease">85%</output></div><input id="ease" class="slider" type="range" min="0" max="100" step="5" value="85"><small class="descr">0% = constant speed · 100% = smooth start and stop.</small></div>
+<div class="physics-group" id="physics-tuner" hidden>
+<div class="sectionhead" style="margin:0 0 3px"><h2>SPRING MODEL · LEFT STICK</h2><span class="small">Deterministic response</span></div>
+<div><div class="sliderhead"><label for="rotation-rate">Maximum turning rate</label><output id="rotation-rateout" for="rotation-rate">540°/s</output></div><input id="rotation-rate" class="slider" type="range" min="90" max="1440" step="30" value="540"><small class="descr">How fast the simulated stick can rotate while held away from center.</small></div>
+<div><div class="sliderhead"><label for="spring-response">Steering acceleration</label><output id="spring-responseout" for="spring-response">90 ms</output></div><input id="spring-response" class="slider" type="range" min="15" max="240" step="5" value="90"><small class="descr">How quickly angular speed builds or slows after changing direction.</small></div>
+<div><div class="sliderhead"><label for="radial-speed">Maximum radial speed</label><output id="radial-speedout" for="radial-speed">6.0×/s</output></div><input id="radial-speed" class="slider" type="range" min="1" max="12" step="0.5" value="6"><small class="descr">How quickly the stick presses outward or returns inward.</small></div>
+</div>
+<div class="walk-block"><div class="sliderhead"><label for="walk-percent">Precision walk · Alt</label><output id="walk-percentout" for="walk-percent">45%</output></div><input id="walk-percent" class="slider" type="range" min="20" max="100" step="5" value="45"><small class="descr">Hold Alt while using WASD to reduce stick deflection. Also available with the Walk button below.</small></div>
+<div><div class="sliderhead"><label for="swing">Per-move opening variation</label><output id="swingout" for="swing">9.0°</output></div><input id="swing" class="slider" type="range" min="0" max="16" step="0.5" value="9"><small class="descr">A fresh illustrative angular offset is drawn on every direction change. Larger at the beginning.</small></div>
+<div><div class="sliderhead"><label for="settle">Settle toward target</label><output id="settleout" for="settle">900 ms</output></div><input id="settle" class="slider" type="range" min="200" max="2000" step="50" value="900"><small class="descr">How gradually each opening deviation fades toward the requested angle.</small></div>
+<div><div class="sliderhead"><label for="wander">Small held-direction drift</label><output id="wanderout" for="wander">0.80°</output></div><input id="wander" class="slider" type="range" min="0" max="2.5" step="0.05" value="0.8"><small class="descr">A much smaller, continuous illustrative drift remains after the opening offset settles.</small></div>
+<div><div class="sliderhead"><label for="tempo">Variation pace</label><output id="tempoout" for="tempo">750 ms</output></div><input id="tempo" class="slider" type="range" min="200" max="1500" step="50" value="750"><small class="descr">How slowly the small held-direction drift shifts. It stays smooth, not frame-by-frame noise.</small></div>
+</div><div class="presets" role="group" aria-label="Presets"><button type="button" data-preset="snappy">Snappy</button><button type="button" data-preset="balanced">Balanced</button><button type="button" data-preset="soft">Soft</button><button type="button" data-preset="reset">Reset</button><button type="button" id="newvariation">New variation</button></div><p class="small" style="margin:12px 0 0">Every new direction gets a new opening offset, which fades into a small continuing drift. Preview-only; nothing is sent to USB/BLE.</p></div></section>
+
+<section class="input-grid" aria-label="Mouse and controller buttons">
+  <div class="panel aim-panel">
+    <div class="sectionhead"><h2>RIGHT STICK · MOUSE AIM</h2><span class="small" id="mouse-state">No movement</span></div>
+    <div id="aim-pad" class="aim-pad" role="group" tabindex="0" aria-label="Mouse aim area. Click or touch and drag here to simulate right-stick mouse aim.">
+      <canvas id="aim-stick" role="img" aria-label="Right analog stick: blue dot represents mouse movement converted into a filtered stick output.">Right stick visual preview.</canvas>
+      <div class="aim-instructions"><span class="mouse-chip">MOUSE INPUT</span><strong>Click + drag<br>to aim</strong><small>Drag to aim. Mouse 1 / 2 / 3 while dragging activates RT / LT / R3. Touch works too.</small><small id="aim-hint">Release to smoothly recenter.</small></div>
+    </div>
+    <div class="mouse-metrics">
+      <div class="metric"><span class="name">Right stick X</span><strong id="aim-x" class="readout">0.000</strong></div>
+      <div class="metric"><span class="name">Right stick Y</span><strong id="aim-y" class="readout">0.000</strong></div>
+      <div class="metric"><span class="name">Magnitude</span><strong id="aim-mag" class="readout">0%</strong></div>
+    </div>
+    <div class="aim-tune">
+      <div><div class="sliderhead"><label for="mouse-sensitivity">Mouse sensitivity</label><output id="mouse-sensitivityout" for="mouse-sensitivity">1.6x</output></div><input class="slider" id="mouse-sensitivity" type="range" min="0.2" max="4" step="0.1" value="1.6"><small class="descr">Mouse delta to stick displacement.</small></div>
+      <div><div class="sliderhead"><label for="mouse-smoothing">Aim smoothing</label><output id="mouse-smoothingout" for="mouse-smoothing">65 ms</output></div><input class="slider" id="mouse-smoothing" type="range" min="0" max="250" step="5" value="65"><small class="descr">Response to sudden mouse movements.</small></div>
+      <div><div class="sliderhead"><label for="mouse-curve">Soft-center curve</label><output id="mouse-curveout" for="mouse-curve">30%</output></div><input class="slider" id="mouse-curve" type="range" min="0" max="100" step="5" value="30"><small class="descr">Fine aim near center, full range at the edge.</small></div>
+      <div><div class="sliderhead"><label for="mouse-ads">ADS sensitivity</label><output id="mouse-adsout" for="mouse-ads">65%</output></div><input class="slider" id="mouse-ads" type="range" min="10" max="100" step="5" value="65"><small class="descr">While Mouse 2 (LT) is held.</small></div>
+    </div>
+    <small class="aim-note">Mouse input is read only inside the preview pad. It does not control games or the operating system.</small>
+  </div>
+  <div class="panel binding-panel">
+    <div class="sectionhead"><h2>CONTROLLER OUTPUT · BUTTONS</h2><span class="small">Press keyboard or touch</span></div>
+    <p class="small" style="margin:0">Default bridge-style mapping. Hold a key or on-screen button to activate its controller output.</p>
+    <div class="binding-grid" id="binding-grid">
+      <button type="button" class="binding" data-binding="rt" data-source="mouse1" aria-pressed="false"><b>RT</b><span class="binding-source">Mouse 1</span></button>
+      <button type="button" class="binding" data-binding="lt" data-source="mouse2" aria-pressed="false"><b>LT</b><span class="binding-source">Mouse 2</span></button>
+      <button type="button" class="binding" data-binding="r3" data-source="mouse3" aria-pressed="false"><b>R3</b><span class="binding-source">Mouse 3</span></button>
+      <button type="button" class="binding" data-binding="a" data-source="space" aria-pressed="false"><b>A</b><span class="binding-source">Space</span></button>
+      <button type="button" class="binding" data-binding="l3" data-source="shift" aria-pressed="false"><b>L3</b><span class="binding-source">Shift</span></button>
+      <button type="button" class="binding" data-binding="b" data-source="control" aria-pressed="false"><b>B</b><span class="binding-source">Ctrl</span></button>
+      <button type="button" class="binding" data-binding="x" data-source="e" aria-pressed="false"><b>X</b><span class="binding-source">E</span></button>
+      <button type="button" class="binding" data-binding="y" data-source="q" aria-pressed="false"><b>Y</b><span class="binding-source">Q</span></button>
+      <button type="button" class="binding" data-binding="lb" data-source="r" aria-pressed="false"><b>LB</b><span class="binding-source">R</span></button>
+      <button type="button" class="binding" data-binding="rb" data-source="f" aria-pressed="false"><b>RB</b><span class="binding-source">F</span></button>
+      <button type="button" class="binding" data-binding="view" data-source="tab" aria-pressed="false"><b>VIEW</b><span class="binding-source">Tab</span></button>
+      <button type="button" class="binding" data-binding="menu" data-source="escape" aria-pressed="false"><b>MENU</b><span class="binding-source">Esc</span></button>
+    </div>
+    <div class="active-output"><span class="status-led" id="output-led"></span><span id="output-label">No controller buttons pressed</span></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">
+      <div class="metric"><span class="name">Left trigger · LT</span><strong id="lt-value">0 / 255</strong></div>
+      <div class="metric"><span class="name">Right trigger · RT</span><strong id="rt-value">0 / 255</strong></div>
+    </div>
+    <div class="active-output"><span class="name">Mouse wheel:</span> <span id="wheel-state">Idle</span> <span class="small">(display only, unbound by default)</span></div>
+    <p class="input-guide">Use keyboard keys while this page is active. Tab still navigates controls normally; use its on-screen button to preview View. Press Esc to preview Menu unless the browser consumes it.</p>
+  </div>
+</section>
+
+<section class="lower"><div class="panel keys"><div class="sectionhead"><h2>HOLD YOUR KEYS</h2><span class="small">Keyboard or touch</span></div><div class="keyrow"><span class="keyblank"></span><button type="button" class="key" data-key="w" aria-label="Hold forward W" data-down="false">W</button><span class="keyblank"></span></div><div class="keyrow" style="margin-top:7px"><button type="button" class="key" data-key="a" aria-label="Hold left A" data-down="false">A</button><button type="button" class="key" data-key="s" aria-label="Hold backward S" data-down="false">S</button><button type="button" class="key" data-key="d" aria-label="Hold right D" data-down="false">D</button></div><p class="keyboardhint">Hold two keys for diagonals · Opposing keys cancel · Hold Alt for reduced deflection</p><div class="walk-row"><button id="walk-toggle" class="demo" type="button" aria-pressed="false">Walk · Off</button><span class="small">Alt key or on-screen toggle</span></div></div><div class="panel sequence"><div class="sectionhead"><h2>TEST A DIRECTION CHANGE</h2></div><div class="buttons"><button class="demo" id="demo">▶ W → W+D → D</button><button class="demo" id="reverse-demo">↔ W → S reversal</button><span class="small" id="phase">Idle</span></div><p>Compare an arc turn with a full reversal. Press a movement key to take control again.</p><p id="sampleNote" class="foot">This uses synthetic per-move offsets that fade toward the target, plus smaller held-state drift. It is not a measured GameSir Cyclone 2 recording or a human-input classifier.</p></div></section>
+<div class="panel mini"><div class="sectionhead"><h2>RECENT LEFT STICK OUTPUT</h2><span class="small">X / Y axis history · Last ~3 seconds</span></div><canvas id="history" role="img" aria-label="Recent normalized X and Y thumbstick values plotted over time.">Recent axis history</canvas></div>
+<p class="foot">Standalone, visual-only keyboard and mouse evaluation tool with two deterministic steering models. No USB/BLE controller is created or modified. Per-move trajectory differences are illustrative, not evidence of human input or physical hardware identity. This tool cannot send controller events.</p>
+</main>
+<script defer src="./lab.js"></script>
+</body>
+</html>
