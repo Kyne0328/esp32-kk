@@ -189,7 +189,7 @@ fn decode_profile(settings: &[u8], bindings: &[u8], motion: Option<&[u8]>) -> Re
         wasd_release_ms: get_u16(settings, 4)?,
         walk_percent: settings[6],
         wasd_model: motion.map_or(0, |m| m[1]),
-        wasd_turn_ms: motion.map_or(90, |m| u16::from_le_bytes([m[2], m[3]])),
+        wasd_turn_ms: motion.map_or(u16::from_le_bytes([settings[2], settings[3]]), |m| u16::from_le_bytes([m[2], m[3]])),
         wasd_ease_percent: motion.map_or(100, |m| m[4]),
         wasd_rotation_dps: motion.map_or(540, |m| u16::from_le_bytes([m[5], m[6]])),
         wasd_spring_response_ms: motion.map_or(90, |m| u16::from_le_bytes([m[7], m[8]])),
