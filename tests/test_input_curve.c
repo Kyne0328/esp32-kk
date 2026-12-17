@@ -53,6 +53,58 @@ static void test_mid_transition_retarget(void)
     assert(input_transition_step(&t, 30000) == -50);
 }
 
+static void test_wasd_rotation_arc(void)
+{
+    input_vector_transition_t t;
+    int16_t x, y;
+    input_vector_transition_init(&t, 0, 0);
+
+    /* From center to W: magnitude ramps up without choosing a false heading. */
+    input_vector_transition_set_target(&t, 0, -127, 0, 20);
+    input_vector_transition_step(&t, 10000, &x, &y);
+    assert(x == 0 && y <= -62 && y >= -64);
+    input_vector_transition_step(&t, 20000, &x, &y);
+    assert(x == 0 && y == -127);
+
+    /* Adding D rotates from north to northeast around the stick rim. */
+    input_vector_transition_set_target(&t, 90, -90, 20000, 20);
+    input_vector_transition_step(&t, 30000, &x, &y);
+    assert(x >= 45 && x <= 54);
+    assert(y <= -114 && y >= -121);
+    assert(x * x + y * y >= 124 * 124);
+    input_vector_transition_step(&t, 40000, &x, &y);
+    assert(x == 90 && y == -90);
+
+    /* Releasing W then rotates from northeast to right. */
+    input_vector_transition_set_target(&t, 127, 0, 40000, 20);
+    input_vector_transition_step(&t, 50000, &x, &y);
+    assert(x >= 114 && y <= -45 && y >= -54);
+    input_vector_transition_step(&t, 60000, &x, &y);
+    assert(x == 127 && y == 0);
+}
+
+static void test_wasd_reversal_and_retarget(void)
+{
+    input_vector_transition_t t;
+    int16_t x, y;
+    input_vector_transition_init(&t, 0, -127);
+
+    /* Exactly opposite input has no implied clockwise/counterclockwise direction. */
+    input_vector_transition_set_target(&t, 0, 127, 0, 20);
+    input_vector_transition_step(&t, 10000, &x, &y);
+    assert(x == 0 && abs_i(y) <= 1);
+
+    /* Retargeting starts at the current position, with no discontinuity. */
+    input_vector_transition_set_target(&t, 90, -90, 10000, 20);
+    input_vector_transition_step(&t, 10000, &x, &y);
+    assert(x == 0 && abs_i(y) <= 1);
+    input_vector_transition_step(&t, 30000, &x, &y);
+    assert(x == 90 && y == -90);
+    input_vector_transition_set_target(&t, 0, 0, 30000, 10);
+    input_vector_transition_step(&t, 40000, &x, &y);
+    assert(x == 0 && y == 0);
+}
+
 static void test_radial_shape(void)
 {
     int16_t x = 127, y = 127;
@@ -80,6 +132,8 @@ int main(void)
     test_wasd_targets();
     test_smoothstep_transition();
     test_mid_transition_retarget();
+    test_wasd_rotation_arc();
+    test_wasd_reversal_and_retarget();
     test_radial_shape();
     puts("input_curve tests passed");
     return 0;
