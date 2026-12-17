@@ -559,21 +559,32 @@ async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Re
             return Err("bridge returned different values after profile update".to_string());
         }
         Ok(())
-    }.await;
+    }
+    .await;
 
     if let Err(reason) = apply_result {
         /* Rollback is best effort: the BLE link itself may be gone. Surface a
          * separate error if restoration could not be confirmed. */
         let restore_settings = connection
             .peripheral
-            .write(&connection.settings, &previous_settings, WriteType::WithResponse)
+            .write(
+                &connection.settings,
+                &previous_settings,
+                WriteType::WithResponse,
+            )
             .await;
         let restore_bindings = connection
             .peripheral
-            .write(&connection.bindings, &previous_bindings, WriteType::WithResponse)
+            .write(
+                &connection.bindings,
+                &previous_bindings,
+                WriteType::WithResponse,
+            )
             .await;
         if restore_settings.is_err() || restore_bindings.is_err() {
-            return Err(format!("{reason}; rollback failed, reconnect and verify the profile"));
+            return Err(format!(
+                "{reason}; rollback failed, reconnect and verify the profile"
+            ));
         }
         return Err(format!("{reason}; previous profile values were restored"));
     }
