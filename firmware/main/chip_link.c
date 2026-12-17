@@ -2,6 +2,7 @@
 
 #include "chip_link.h"
 #include "link_motion_backlog.h"
+#include "link_health.h"
 
 #include <inttypes.h>
 #include <string.h>
@@ -372,7 +373,7 @@ static void sender_task(void *arg)
 
 #if CONFIG_APP_LINK_RECEIVER
 
-static volatile int64_t s_last_frame_us;
+static volatile uint32_t s_last_frame_tick;
 static uint32_t s_rx_frames;
 #if !CONFIG_APP_LINK_PROBE_RX
 static uint32_t s_crc_errors; /* only the real receive path counts these */
@@ -414,11 +415,10 @@ static uint8_t s_peer_present;
 
 bool chip_link_peer_alive(void)
 {
-    int64_t last = s_last_frame_us;
-    if (last == 0) {
-        return false;
-    }
-    return (esp_timer_get_time() - last) < (int64_t)CONFIG_APP_LINK_PEER_TIMEOUT_MS * 1000;
+    const uint32_t last = s_last_frame_tick;
+    const uint32_t now = (uint32_t)xTaskGetTickCount();
+    const uint32_t timeout = (uint32_t)pdMS_TO_TICKS(CONFIG_APP_LINK_PEER_TIMEOUT_MS);
+    return link_peer_recent(last, now, timeout);
 }
 
 static void mark_valid_frame(uint8_t seq)
@@ -432,7 +432,7 @@ static void mark_valid_frame(uint8_t seq)
 #else
     (void)seq;
 #endif
-    s_last_frame_us = esp_timer_get_time();
+    s_last_frame_tick = (uint32_t)xTaskGetTickCount();
     s_rx_frames++;
 }
 
