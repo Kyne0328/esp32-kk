@@ -58,6 +58,57 @@
     $("live-state").textContent = message;
   }
 
+  // Input Lab runs in an isolated, same-origin iframe. Preview-only controls
+  // never feed artificial stick variation into the device report path.
+  function labSend(type, profile = null) {
+    const frame = $("lab-frame");
+    if (!frame?.contentWindow) return;
+    frame.contentWindow.postMessage({ type, profile }, window.location.origin);
+  }
+
+  function wireLab() {
+    $("lab-frame").addEventListener("load", () => {
+      if (state.profile) labSend("lab-load-profile", state.profile);
+    });
+    $("lab-sync").addEventListener("click", () => {
+      if (!state.profile) {
+        showToast("Connect a bridge to load its tuning, or use the lab offline.");
+        return;
+      }
+      labSend("lab-load-profile", state.profile);
+      showToast("Compatible device tuning loaded into the local preview.");
+    });
+    $("lab-import").addEventListener("click", () => {
+      if (!state.connected || !state.profile) return;
+      labSend("lab-export");
+    });
+    window.addEventListener("message", event => {
+      if (event.origin !== window.location.origin ||
+          event.source !== $("lab-frame").contentWindow ||
+          event.data?.type !== "lab-compatible-tuning") return;
+      if (!state.connected || !state.profile) return;
+      const tuning = event.data.tuning || {};
+      const fields = {
+        wasd_attack_ms: "wasd-attack",
+        wasd_release_ms: "wasd-release",
+        walk_percent: "walk-percent",
+        mouse_smoothing_ms: "mouse-smoothing",
+        mouse_curve_strength: "curve-strength",
+        ads_percent: "ads-percent"
+      };
+      for (const [field, id] of Object.entries(fields)) {
+        const control = $(id);
+        const val = Number(tuning[field]);
+        if (!Number.isFinite(val)) continue;
+        control.value = String(Math.round(Math.max(Number(control.min),
+                                   Math.min(Number(control.max), val))));
+      }
+      updateValueLabels();
+      queueLiveWrite();
+      showToast("Supported tuning is applying to the bridge. Preview-only effects were not exported.");
+    });
+  }
+
   function updateConnectionUi() {
     const card = $("connection-card");
     card.classList.toggle("is-connected", state.connected);
@@ -72,6 +123,7 @@
     $("save-profile").disabled = !state.connected || !state.unsaved;
     $("activate-profile").disabled = !state.connected || state.info?.active_profile === state.selectedProfile;
     $("reset-profile").disabled = !state.connected;
+    $("lab-import").disabled = !state.connected || !state.profile;
 
     if (!state.connected) {
       $("live-state").textContent = state.connecting ? "Connecting…" : "Not connected";
@@ -216,6 +268,7 @@
     updateValueLabels();
     updateCurve();
     state.hydrating = false;
+    labSend("lab-load-profile", p);
   }
 
   function updateValueLabels() {
@@ -497,6 +550,7 @@
 
   function wireUi() {
     buildMappings();
+    wireLab();
     updateCurve();
 
     qsa(".nav-item").forEach((button) => {
