@@ -1083,3 +1083,10 @@ select {
 @media (max-width: 1000px) {
   .lab-frame { min-height: 520px; height: 78vh; }
 }
+
+.steering-panel { display: grid; gap: 10px; align-content: start; }
+.tuning-stack { display: grid; gap: 6px; }
+.tuning-stack[hidden] { display: none; }
+.motion-model-row { margin: 0; }
+.steering-panel .field-hint { line-height: 1.5; }
+.steering-panel .control-row { margin-top: 6px; }
