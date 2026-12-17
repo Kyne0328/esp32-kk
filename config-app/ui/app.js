@@ -30,6 +30,8 @@
     hydrating: false,
     unsaved: false,
     liveWriteTimer: null,
+    writeChain: Promise.resolve(),
+    writeEpoch: 0,
     toastTimer: null
   };
 
@@ -249,6 +251,24 @@
     };
   }
 
+  function enqueueProfileWrite(profile) {
+    /* Serialize all GATT writes, including requests that are still in flight when
+     * a new slider event arrives. Never let an old session write to a new bridge. */
+    const epoch = state.writeEpoch;
+    const snapshot = { ...profile, bindings: profile.bindings.slice() };
+    const operation = state.writeChain.then(async () => {
+      if (!state.connected || epoch !== state.writeEpoch) return false;
+      await invoke("write_profile", { profile: snapshot });
+      if (epoch !== state.writeEpoch) return false;
+      state.unsaved = true;
+      updateConnectionUi();
+      return true;
+    });
+    /* Keep the queue usable after errors without hiding errors from the caller. */
+    state.writeChain = operation.catch(() => {});
+    return operation;
+  }
+
   async function flushLiveWrite() {
     clearTimeout(state.liveWriteTimer);
     state.liveWriteTimer = null;
@@ -258,9 +278,7 @@
     if (!profile) return;
     state.profile = profile;
 
-    await invoke("write_profile", { profile });
-    state.unsaved = true;
-    updateConnectionUi();
+    await enqueueProfileWrite(profile);
   }
 
   function queueLiveWrite() {
@@ -272,9 +290,7 @@
     state.liveWriteTimer = setTimeout(async () => {
       state.liveWriteTimer = null;
       try {
-        await invoke("write_profile", { profile: state.profile });
-        state.unsaved = true;
-        updateConnectionUi();
+        await enqueueProfileWrite(state.profile);
       } catch (error) {
         showToast(errorMessage(error), true);
         setBusy("Write failed");
@@ -308,6 +324,7 @@
 
   async function connectDevice(device) {
     if (state.connecting) return;
+    state.writeEpoch++;
     state.connecting = true;
     state.deviceName = device.name;
     updateConnectionUi();
@@ -336,6 +353,9 @@
   }
 
   async function disconnectCurrent() {
+    state.writeEpoch++;
+    clearTimeout(state.liveWriteTimer);
+    state.liveWriteTimer = null;
     try {
       await invoke("disconnect_bridge");
     } catch (error) {
@@ -573,6 +593,9 @@
     });
 
     await listen("bridge-disconnected", () => {
+      state.writeEpoch++;
+      clearTimeout(state.liveWriteTimer);
+      state.liveWriteTimer = null;
       if (!state.connected && !state.connecting) return;
       state.connected = false;
       state.connecting = false;
