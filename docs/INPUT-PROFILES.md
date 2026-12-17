@@ -3,6 +3,14 @@
 The mapper is shared by the BLE and USB transports. Input shaping is based on elapsed time,
 so a profile is intended to feel approximately the same at 100 Hz and 1 kHz.
 
+With WASD smoothing enabled, the left stick follows a two-dimensional rotation when
+switching between nonzero directions. For example, holding W then adding D follows
+an arc at approximately constant magnitude rather than taking a chord through the
+stick's interior. Releasing the final key ramps the magnitude back to zero. Direct
+reversals travel through the center, without an arbitrary spin. Raw mode remains
+instantaneous, and a held diagonal still has a deterministic 45-degree target:
+keyboard input alone cannot measure sub-key variations in thumb position.
+
 ## Default profiles
 
 | Profile | WASD | Mouse EMA | Curve | ADS |
