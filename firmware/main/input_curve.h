@@ -23,6 +23,30 @@ void input_transition_set_target(input_transition_t *t, int16_t target, int64_t 
                                  uint32_t duration_ms);
 int16_t input_transition_step(input_transition_t *t, int64_t now_us);
 
+/* Two-dimensional stick transition. While changing between nonzero directions, the
+ * stick follows a circular arc rather than interpolating each axis independently.
+ * Startup/release remain magnitude ramps; exact opposite directions travel through
+ * the center rather than choosing an arbitrary clockwise/counterclockwise turn.
+ * No synthetic jitter is introduced into a held direction.
+ */
+typedef struct {
+    int16_t start_x;
+    int16_t start_y;
+    int16_t target_x;
+    int16_t target_y;
+    int16_t current_x;
+    int16_t current_y;
+    int64_t start_us;
+    uint32_t duration_ms;
+    bool active;
+} input_vector_transition_t;
+
+void input_vector_transition_init(input_vector_transition_t *t, int16_t x, int16_t y);
+void input_vector_transition_set_target(input_vector_transition_t *t, int16_t x, int16_t y,
+                                        int64_t now_us, uint32_t duration_ms);
+void input_vector_transition_step(input_vector_transition_t *t, int64_t now_us,
+                                  int16_t *out_x, int16_t *out_y);
+
 /* Shapes a vector radially. strength_percent=0 is linear, 100 is quadratic/soft-center.
  * The vector is first clamped to max_magnitude, so diagonals can never exceed the stick circle. */
 void input_shape_radial(int16_t *x, int16_t *y, int16_t max_magnitude,
