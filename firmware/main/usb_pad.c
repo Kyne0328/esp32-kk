@@ -381,8 +381,8 @@ bool usb_pad_send(const gamepad_state_t *state)
 
     /* Triggers are ANALOG, 0..255. A mouse click drives one to full deflection, which shows
      * up as an axis and not as a lit button in joy.cpl - worth knowing when testing. */
-    r[4] = (btn & (1u << 1)) ? 255 : 0; /* 2: right mouse -> LT */
-    r[5] = (btn & (1u << 0)) ? 255 : 0; /* 1: left mouse  -> RT */
+    r[4] = state->lt; /* analog LT; button 2 binding drives its target */
+    r[5] = state->rt; /* analog RT; button 1 binding drives its target */
 
     put_le16(&r[6], axis_to_xbox(state->lx, false));
     put_le16(&r[8], axis_to_xbox(state->ly, true));
