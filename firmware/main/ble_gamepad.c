@@ -1,4 +1,5 @@
 #include "ble_gamepad.h"
+#include "gamepad_axis.h"
 
 #include <inttypes.h>
 #include <stdlib.h>
@@ -678,13 +679,11 @@ bool ble_gamepad_is_ready(void)
 
 #if CONFIG_APP_GAMEPAD_PROFILE_XBOX
 
-/* Xbox pad axes are UNSIGNED 16-bit (descriptor: logical 0..65535). Scaled from our
- * -127..127 range; the added 127 rounds so that zero lands exactly on 32768 and the
- * range ends on 0 and 65535. */
-static uint16_t axis_to_u16(int8_t v)
+/* Xbox pad axes are UNSIGNED 16-bit (descriptor: logical 0..65535).
+ * Preserve the mapper's full-resolution signed axes at the BLE boundary. */
+static uint16_t axis_to_u16(int16_t v)
 {
-    int32_t t = (int32_t)v + 127;   /* 0..254 */
-    return (uint16_t)((t * 65535 + 127) / 254);
+    return gamepad_axis_to_ble_u16(v);
 }
 
 /*
@@ -772,10 +771,10 @@ static void build_report(const gamepad_state_t *state, uint8_t *rpt)
 
 static void build_report(const gamepad_state_t *state, uint8_t *rpt)
 {
-    rpt[0] = (uint8_t)state->lx;
-    rpt[1] = (uint8_t)state->ly;
-    rpt[2] = (uint8_t)state->rx;
-    rpt[3] = (uint8_t)state->ry;
+    rpt[0] = (uint8_t)gamepad_axis_to_legacy_i8(state->lx);
+    rpt[1] = (uint8_t)gamepad_axis_to_legacy_i8(state->ly);
+    rpt[2] = (uint8_t)gamepad_axis_to_legacy_i8(state->rx);
+    rpt[3] = (uint8_t)gamepad_axis_to_legacy_i8(state->ry);
     rpt[4] = (uint8_t)(state->buttons & 0xFF);
     rpt[5] = (uint8_t)((state->buttons >> 8) & 0x0F);
 }
