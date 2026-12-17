@@ -121,6 +121,7 @@ static const char *s_strings[] = {
  * from being mistaken for a successfully delivered state on the next mapper tick. */
 static uint8_t s_report[XINPUT_IN_REPORT_LEN];
 static uint8_t s_last_report[XINPUT_IN_REPORT_LEN];
+static bool s_last_report_valid; /* A newly enumerated host needs the first report, even if unchanged. */
 static uint8_t s_out_buf[XINPUT_EP_SIZE];
 static bool s_mounted;
 static uint8_t s_rumble_left;
@@ -131,6 +132,7 @@ static uint8_t s_led_pattern;
 
 static void xinput_init(void)
 {
+    s_last_report_valid = false;
     memset(s_report, 0, sizeof(s_report));
     s_report[0] = 0x00;                   /* message type: control surface data */
     s_report[1] = XINPUT_IN_REPORT_LEN;   /* length, 0x14 */
@@ -145,8 +147,10 @@ static void xinput_reset(uint8_t rhport)
 {
     (void)rhport;
     s_mounted = false;
+    s_last_report_valid = false;
     s_rumble_left = 0;
     s_rumble_right = 0;
+    s_led_pattern = 0;
 }
 
 static uint16_t xinput_open(uint8_t rhport, tusb_desc_interface_t const *desc_intf,
@@ -178,6 +182,8 @@ static uint16_t xinput_open(uint8_t rhport, tusb_desc_interface_t const *desc_in
         p = tu_desc_next(p);
     }
 
+    /* A bus reset or re-enumeration invalidates reports cached for the previous host session. */
+    s_last_report_valid = false;
     s_mounted = true;
 
     /* Arm the OUT endpoint so the host can send rumble and LED packets immediately. */
@@ -396,7 +402,7 @@ bool usb_pad_send(const gamepad_state_t *state)
 
     /* Bytes 14..19 stay zero, as on the real pad. */
 
-    if (memcmp(r, s_last_report, sizeof(r)) == 0) {
+    if (s_last_report_valid && memcmp(r, s_last_report, sizeof(r)) == 0) {
         return true; /* nothing changed since the last successfully queued report */
     }
     if (usbd_edpt_busy(0, XINPUT_EP_IN)) {
@@ -408,6 +414,7 @@ bool usb_pad_send(const gamepad_state_t *state)
         return false;
     }
     memcpy(s_last_report, r, sizeof(r));
+    s_last_report_valid = true;
     return true;
 }
 
@@ -505,6 +512,7 @@ static bool s_passthrough;
  * fast flick is not truncated by the one-report-in-flight limit. */
 static int32_t s_pt_dx, s_pt_dy, s_pt_wheel;
 static uint8_t s_pt_buttons;
+static uint8_t s_pt_last_sent_buttons;
 static uint8_t s_pt_mods;
 static uint8_t s_pt_keys[HID_KEYS_MAX];
 static bool s_pt_kbd_dirty;
@@ -575,6 +583,7 @@ bool usb_pad_service_mode(void)
     }
 
     s_mounted = false;
+    s_last_report_valid = false;
     err = install_identity(target);
     if (err != ESP_OK) {
         /*
@@ -595,6 +604,7 @@ bool usb_pad_service_mode(void)
     memset(s_pt_keys, 0, sizeof(s_pt_keys));
     s_pt_mods = 0;
     s_pt_buttons = 0;
+    s_pt_last_sent_buttons = 0;
     s_pt_dx = s_pt_dy = s_pt_wheel = 0;
     s_pt_kbd_dirty = false;
     return s_passthrough;
@@ -629,7 +639,13 @@ bool usb_pad_send_passthrough(const hid_input_state_t *state)
         s_pt_kbd_dirty = true;
     }
 
-    if (!tud_mounted() || !tud_hid_ready()) {
+    if (!tud_mounted()) {
+        /* Host state is lost on disconnect; resend held keys after re-enumeration. */
+        s_pt_kbd_dirty = true;
+        s_pt_last_sent_buttons = 0;
+        return false;
+    }
+    if (!tud_hid_ready()) {
         return false;
     }
 
@@ -646,15 +662,15 @@ bool usb_pad_send_passthrough(const hid_input_state_t *state)
         return true;
     }
 
-    static uint8_t last_buttons;
-    if (s_pt_dx || s_pt_dy || s_pt_wheel || s_pt_buttons != last_buttons) {
+    if (s_pt_dx || s_pt_dy || s_pt_wheel ||
+        s_pt_buttons != s_pt_last_sent_buttons) {
         const int8_t dx = clamp8(s_pt_dx);
         const int8_t dy = clamp8(s_pt_dy);
         const int8_t wheel = clamp8(s_pt_wheel);
         if (!tud_hid_mouse_report(PT_REPORT_ID_MOUSE, s_pt_buttons, dx, dy, wheel, 0)) {
             return false;
         }
-        last_buttons = s_pt_buttons;
+        s_pt_last_sent_buttons = s_pt_buttons;
         /* Subtract only what was actually queued; a clamped remainder rides the next tick. */
         s_pt_dx -= dx;
         s_pt_dy -= dy;
