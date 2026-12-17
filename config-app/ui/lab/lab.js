@@ -491,5 +491,30 @@ window.addEventListener("message", event => {
                               window.location.origin);
   }
 });
+// Local-only variation preferences survive app restarts; these values never
+// appear in BLE settings or firmware profiles.
+const previewPreferenceIds = ["swing", "settle", "wander", "tempo"];
+const previewStorageKey = "kbm-input-lab-preview-v1";
+try {
+  const saved = JSON.parse(localStorage.getItem(previewStorageKey) || "null");
+  if (saved && typeof saved === "object") {
+    for (const id of previewPreferenceIds) {
+      const control = $(id);
+      const requested = Number(saved[id]);
+      if (!control || !Number.isFinite(requested)) continue;
+      control.value = String(Math.max(Number(control.min),
+                         Math.min(Number(control.max), requested)));
+      control.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  }
+} catch (_) { /* restricted storage must never disable simulator input */ }
+for (const id of previewPreferenceIds) {
+  $(id).addEventListener("input", () => {
+    try {
+      const data = Object.fromEntries(previewPreferenceIds.map(key => [key, Number($(key).value)]));
+      localStorage.setItem(previewStorageKey, JSON.stringify(data));
+    } catch (_) { /* preferences are optional */ }
+  });
+}
 updateButtons();updateBindings();requestAnimationFrame(frame);
 })();
