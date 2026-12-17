@@ -23,13 +23,13 @@ extern "C" {
 #define GAMEPAD_DPAD_DOWN  0x04
 #define GAMEPAD_DPAD_LEFT  0x08
 
-/* Axes are signed 8-bit, range -127..127, centred on 0.
+/* Axes use signed 16-bit internal precision, range -32767..32767, centred on 0.
  * Buttons: bit 0 = button 1, ..., bit 11 = button 12. */
 typedef struct {
-    int8_t lx;
-    int8_t ly;
-    int8_t rx;
-    int8_t ry;
+    int16_t lx;
+    int16_t ly;
+    int16_t rx;
+    int16_t ry;
     uint16_t buttons;
     uint8_t dpad;
 } gamepad_state_t;
