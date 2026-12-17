@@ -49,6 +49,13 @@ void input_spring_stick_step(input_spring_stick_t *s, int16_t target_x,
     const float desired_radius = bound(sqrtf(x * x + y * y), 0.0f, 1.0f);
     const float target_heading = desired_radius > 0.0001f
                                      ? atan2f(y, x) : s->heading_rad;
+    /* When moving from center, begin directly on the requested heading.
+     * Otherwise a fresh W press would briefly point right from the
+     * uninitialized resting angle before it reaches forward. */
+    if (s->radius < 0.001f && desired_radius > 0.001f && !s->reversing) {
+        s->heading_rad = target_heading;
+        s->angular_speed_rad_s = 0.0f;
+    }
     const float err = angle_difference(target_heading, s->heading_rad);
 
     /* Opposite cardinal input takes the route through center, not an
