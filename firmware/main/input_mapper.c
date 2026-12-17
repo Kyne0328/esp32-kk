@@ -48,12 +48,13 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "gamepad_state.h"
+#include "gamepad_axis.h"
 #include "input_curve.h"
 #include "sdkconfig.h"
 
 static const char *TAG = "mapper";
 
-#define AXIS_MAX 127
+#define AXIS_MAX GAMEPAD_AXIS_MAX
 #define EMA_FRAC 4096
 
 /* USB HID Keyboard/Keypad usages. */
@@ -85,11 +86,11 @@ static bool key_down(const hid_input_state_t *st, uint8_t keycode)
     return false;
 }
 
-static int8_t clamp_axis(int32_t v)
+static int16_t clamp_axis(int32_t v)
 {
     if (v > AXIS_MAX) return AXIS_MAX;
     if (v < -AXIS_MAX) return -AXIS_MAX;
-    return (int8_t)v;
+    return (int16_t)v;
 }
 
 static int16_t clamp_i16(int32_t v)
@@ -124,7 +125,7 @@ static int32_t ema_step(int32_t *ema, int32_t sample, uint16_t smoothing_ms)
 }
 
 static void stick_from_mouse(const hid_input_state_t *st, const bridge_profile_t *profile,
-                             int8_t *out_x, int8_t *out_y, bool *saturated)
+                             int16_t *out_x, int16_t *out_y, bool *saturated)
 {
     int32_t div = profile->mouse_scale_div;
     if (div < 1) div = 1;
@@ -145,8 +146,8 @@ static void stick_from_mouse(const hid_input_state_t *st, const bridge_profile_t
     int16_t x = clamp_i16(raw_x);
     int16_t y = clamp_i16(raw_y);
     input_shape_radial(&x, &y, AXIS_MAX, profile->mouse_curve_strength);
-    *out_x = (int8_t)x;
-    *out_y = (int8_t)y;
+    *out_x = x;
+    *out_y = y;
 }
 
 static bool binding_active(const bridge_binding_t *binding, const hid_input_state_t *st,
@@ -192,7 +193,7 @@ static uint8_t dpad_from_keys(const hid_input_state_t *st)
 
 static void set_wasd_axes(const hid_input_state_t *in, const bridge_profile_t *profile,
                           int64_t now_us, input_vector_transition_t *stick,
-                          int8_t *out_x, int8_t *out_y)
+                          int16_t *out_x, int16_t *out_y)
 {
     const bool walk = (in->modifiers & MOD_LALT) != 0;
     const uint8_t scale = walk ? profile->walk_percent : 100;
@@ -323,10 +324,10 @@ static void mapper_task(void *arg)
 
 #if CONFIG_APP_BLE_CONFIG
         ble_config_telemetry_t telemetry = {
-            .lx = out.lx,
-            .ly = out.ly,
-            .rx = out.rx,
-            .ry = out.ry,
+            .lx = gamepad_axis_to_legacy_i8(out.lx),
+            .ly = gamepad_axis_to_legacy_i8(out.ly),
+            .rx = gamepad_axis_to_legacy_i8(out.rx),
+            .ry = gamepad_axis_to_legacy_i8(out.ry),
             .raw_dx = clamp_i16(in.mouse_dx),
             .raw_dy = clamp_i16(in.mouse_dy),
             .ema_x = clamp_i16(s_ema_x / EMA_FRAC),
