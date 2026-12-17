@@ -11,7 +11,7 @@ extern "C" {
 
 #define BRIDGE_PROFILE_COUNT 3
 #define BRIDGE_BINDING_COUNT 14
-#define BRIDGE_PROFILE_VERSION 3
+#define BRIDGE_PROFILE_VERSION 4
 
 typedef enum {
     BRIDGE_BIND_KEY = 1,
@@ -45,6 +45,14 @@ typedef struct {
     uint16_t wheel_pulse_ms;
 
     bridge_binding_t bindings[BRIDGE_BINDING_COUNT];
+
+    /* Protocol v2 motion tuning; appended to preserve the v3 layout prefix. */
+    uint8_t wasd_model;            /* 0 = timed arc, 1 = spring / speed limit */
+    uint16_t wasd_turn_ms;        /* rotation time for timed arc */
+    uint8_t wasd_ease_percent;    /* 0 = linear, 100 = smoothstep */
+    uint16_t wasd_rotation_dps;   /* spring-mode angular velocity cap */
+    uint16_t wasd_spring_response_ms;
+    uint16_t wasd_radial_speed_x100; /* units of full stick per second x100 */
 } bridge_profile_t;
 
 esp_err_t bridge_profiles_init(void);
