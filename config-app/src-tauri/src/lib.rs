@@ -656,7 +656,7 @@ async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Re
         };
         if stored_settings != settings
             || stored_bindings != bindings
-            || stored_motion.as_deref().is_some_and(|data| data != motion)
+            || stored_motion.as_deref().is_some_and(|data| data != motion.as_slice())
         {
             return Err("bridge returned different values after profile update".to_string());
         }
