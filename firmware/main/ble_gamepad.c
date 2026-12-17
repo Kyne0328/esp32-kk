@@ -734,13 +734,14 @@ static void build_report(const gamepad_state_t *state, uint8_t *rpt)
             buttons |= s_xbox_ctrl[i].mask;
             break;
         case XBOX_CTRL_TRIGGER_L:
-            trigger_l = XBOX_TRIGGER_MAX;
-            break;
         case XBOX_CTRL_TRIGGER_R:
-            trigger_r = XBOX_TRIGGER_MAX;
+            /* Analog values are supplied below by the mapper. */
             break;
         }
     }
+
+    trigger_l = (uint16_t)((uint32_t)state->lt * XBOX_TRIGGER_MAX / UINT8_MAX);
+    trigger_r = (uint16_t)((uint32_t)state->rt * XBOX_TRIGGER_MAX / UINT8_MAX);
 
     const uint16_t x = axis_to_u16(state->lx);
     const uint16_t y = axis_to_u16(state->ly);
@@ -849,6 +850,8 @@ static void selftest_step(uint32_t tick)
     st.ry = s_circle_y[(phase + 2) % 8];
     /* One button at a time, changing once per second. */
     st.buttons = (uint16_t)(1u << ((tick / CONFIG_APP_REPORT_RATE_HZ) % 12));
+    st.lt = (st.buttons & (1u << 1)) ? UINT8_MAX : 0;
+    st.rt = (st.buttons & (1u << 0)) ? UINT8_MAX : 0;
     ble_gamepad_send(&st);
 }
 #endif
