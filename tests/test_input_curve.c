@@ -23,6 +23,24 @@ static void test_wasd_targets(void)
     assert(y == -57);
 }
 
+static void test_elapsed_time_mouse_filter(void)
+{
+    int32_t ema = 0;
+    assert(input_mouse_ema_step(&ema, 1, 1000, 1000, 0) ==
+           INPUT_MOUSE_EMA_Q12_ONE);
+    /* Two counts received over 2ms represent the same nominal velocity. */
+    assert(input_mouse_ema_step(&ema, 2, 2000, 1000, 0) ==
+           INPUT_MOUSE_EMA_Q12_ONE);
+    ema = 0;
+    input_mouse_ema_step(&ema, 50, 1000, 1000, 50);
+    const int32_t after_one_ms = ema;
+    assert(after_one_ms > 0 && after_one_ms < 2 * INPUT_MOUSE_EMA_Q12_ONE);
+    input_mouse_ema_step(&ema, 100, 2000, 1000, 50);
+    assert(ema > after_one_ms);
+    input_mouse_ema_step(&ema, 0, 250000, 1000, 50);
+    assert(ema == 0);
+}
+
 static void test_high_resolution_wasd(void)
 {
     int16_t x = 0, y = 0;
@@ -150,6 +168,7 @@ int main(void)
 {
     test_wasd_targets();
     test_high_resolution_wasd();
+    test_elapsed_time_mouse_filter();
     test_smoothstep_transition();
     test_mid_transition_retarget();
     test_wasd_rotation_arc();
