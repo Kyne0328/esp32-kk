@@ -94,7 +94,14 @@
         walk_percent: "walk-percent",
         mouse_smoothing_ms: "mouse-smoothing",
         mouse_curve_strength: "curve-strength",
-        ads_percent: "ads-percent"
+        ads_percent: "ads-percent",
+        ...(state.info?.protocol_version >= 2 ? {
+          wasd_turn_ms: "wasd-turn",
+          wasd_ease_percent: "wasd-ease",
+          wasd_rotation_dps: "rotation-rate",
+          wasd_spring_response_ms: "spring-response",
+          wasd_radial_speed_x100: "radial-speed"
+        } : {})
       };
       for (const [field, id] of Object.entries(fields)) {
         const control = $(id);
@@ -103,9 +110,13 @@
         control.value = String(Math.round(Math.max(Number(control.min),
                                    Math.min(Number(control.max), val))));
       }
+      if (state.info?.protocol_version >= 2 && Number.isFinite(Number(tuning.wasd_model))) {
+        $("wasd-model").value = String(tuning.wasd_model);
+      }
+      updateModelUi();
       updateValueLabels();
       queueLiveWrite();
-      showToast("Supported tuning is applying to the bridge. Preview-only effects were not exported.");
+      showToast("Supported tuning is applying to the bridge. Preview-only variation was not exported.");
     });
   }
 
@@ -137,6 +148,13 @@
     document.querySelectorAll(".view input, .view select").forEach((control) => {
       control.disabled = disable;
     });
+    const motionSupported = state.connected && state.info?.protocol_version >= 2;
+    document.querySelectorAll(".motion-v2").forEach(control => {
+      control.disabled = !motionSupported;
+    });
+    $("motion-support").textContent = motionSupported
+      ? "Device-backed · saved with profile"
+      : "Requires firmware / BLE config v2";
   }
 
   function updateInfoUi() {
@@ -251,6 +269,12 @@
     $("wasd-attack").value = p.wasd_attack_ms;
     $("wasd-release").value = p.wasd_release_ms;
     $("walk-percent").value = p.walk_percent;
+    $("wasd-model").value = p.wasd_model ?? 0;
+    $("wasd-turn").value = p.wasd_turn_ms ?? 90;
+    $("wasd-ease").value = p.wasd_ease_percent ?? 100;
+    $("rotation-rate").value = p.wasd_rotation_dps ?? 540;
+    $("spring-response").value = p.wasd_spring_response_ms ?? 90;
+    $("radial-speed").value = p.wasd_radial_speed_x100 ?? 600;
     $("mouse-scale").value = p.mouse_scale_div;
     $("mouse-smoothing").value = p.mouse_smoothing_ms;
     $("curve-strength").value = p.mouse_curve_strength;
@@ -265,16 +289,27 @@
       if (select) select.value = value;
     });
 
+    updateModelUi();
     updateValueLabels();
     updateCurve();
     state.hydrating = false;
     labSend("lab-load-profile", p);
   }
 
+  function updateModelUi() {
+    $("arc-tuning").hidden = $("wasd-model").value !== "0";
+    $("spring-tuning").hidden = $("wasd-model").value !== "1";
+  }
+
   function updateValueLabels() {
     setOutput("wasd-attack-value", `${$("wasd-attack").value} ms`);
     setOutput("wasd-release-value", `${$("wasd-release").value} ms`);
     setOutput("walk-percent-value", `${$("walk-percent").value}%`);
+    setOutput("wasd-turn-value", `${$("wasd-turn").value} ms`);
+    setOutput("wasd-ease-value", `${$("wasd-ease").value}%`);
+    setOutput("rotation-rate-value", `${$("rotation-rate").value}°/s`);
+    setOutput("spring-response-value", `${$("spring-response").value} ms`);
+    setOutput("radial-speed-value", `${(Number($("radial-speed").value) / 100).toFixed(1)}×/s`);
     setOutput("mouse-scale-value", $("mouse-scale").value);
     setOutput("mouse-smoothing-value", `${$("mouse-smoothing").value} ms`);
     setOutput("ads-percent-value", `${$("ads-percent").value}%`);
@@ -293,6 +328,12 @@
       wasd_attack_ms: Number($("wasd-attack").value),
       wasd_release_ms: Number($("wasd-release").value),
       walk_percent: Number($("walk-percent").value),
+      wasd_model: Number($("wasd-model").value),
+      wasd_turn_ms: Number($("wasd-turn").value),
+      wasd_ease_percent: Number($("wasd-ease").value),
+      wasd_rotation_dps: Number($("rotation-rate").value),
+      wasd_spring_response_ms: Number($("spring-response").value),
+      wasd_radial_speed_x100: Number($("radial-speed").value),
       mouse_scale_div: Number($("mouse-scale").value),
       mouse_smoothing_ms: Number($("mouse-smoothing").value),
       mouse_curve_strength: Number($("curve-strength").value),
@@ -578,6 +619,19 @@
     bindRange("wasd-attack", "wasd_attack_ms");
     bindRange("wasd-release", "wasd_release_ms");
     bindRange("walk-percent", "walk_percent");
+    for (const [id, field] of [
+      ["wasd-turn", "wasd_turn_ms"],
+      ["wasd-ease", "wasd_ease_percent"],
+      ["rotation-rate", "wasd_rotation_dps"],
+      ["spring-response", "wasd_spring_response_ms"],
+      ["radial-speed", "wasd_radial_speed_x100"]
+    ]) bindRange(id, field);
+    $("wasd-model").addEventListener("change", () => {
+      if (!state.profile) return;
+      state.profile.wasd_model = Number($("wasd-model").value);
+      updateModelUi();
+      queueLiveWrite();
+    });
     bindRange("mouse-scale", "mouse_scale_div");
     bindRange("mouse-smoothing", "mouse_smoothing_ms");
     bindRange("curve-strength", "mouse_curve_strength");
