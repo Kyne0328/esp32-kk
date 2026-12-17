@@ -191,7 +191,7 @@ static uint8_t dpad_from_keys(const hid_input_state_t *st)
 }
 
 static void set_wasd_axes(const hid_input_state_t *in, const bridge_profile_t *profile,
-                          int64_t now_us, input_transition_t *tx, input_transition_t *ty,
+                          int64_t now_us, input_vector_transition_t *stick,
                           int8_t *out_x, int8_t *out_y)
 {
     const bool walk = (in->modifiers & MOD_LALT) != 0;
@@ -201,19 +201,17 @@ static void set_wasd_axes(const hid_input_state_t *in, const bridge_profile_t *p
                       key_down(in, KEY_S), AXIS_MAX, scale, &target_x, &target_y);
 
     if (!profile->wasd_smoothing) {
-        input_transition_init(tx, target_x);
-        input_transition_init(ty, target_y);
-        *out_x = (int8_t)target_x;
-        *out_y = (int8_t)target_y;
-        return;
+        input_vector_transition_init(stick, target_x, target_y);
+    } else {
+        const uint32_t duration_ms = (target_x == 0 && target_y == 0)
+                                         ? profile->wasd_release_ms
+                                         : profile->wasd_attack_ms;
+        input_vector_transition_set_target(stick, target_x, target_y, now_us, duration_ms);
     }
-
-    const uint32_t dx_ms = target_x == 0 ? profile->wasd_release_ms : profile->wasd_attack_ms;
-    const uint32_t dy_ms = target_y == 0 ? profile->wasd_release_ms : profile->wasd_attack_ms;
-    input_transition_set_target(tx, target_x, now_us, dx_ms);
-    input_transition_set_target(ty, target_y, now_us, dy_ms);
-    *out_x = (int8_t)input_transition_step(tx, now_us);
-    *out_y = (int8_t)input_transition_step(ty, now_us);
+    int16_t x, y;
+    input_vector_transition_step(stick, now_us, &x, &y);
+    *out_x = clamp_axis(x);
+    *out_y = clamp_axis(y);
 }
 
 static bool profile_hotkey_down(const hid_input_state_t *in)
@@ -243,9 +241,9 @@ static void mapper_task(void *arg)
                  (int)configTICK_RATE_HZ);
     }
 
-    input_transition_t lx, ly, ads;
-    input_transition_init(&lx, 0);
-    input_transition_init(&ly, 0);
+    input_vector_transition_t left_stick;
+    input_transition_t ads;
+    input_vector_transition_init(&left_stick, 0, 0);
     input_transition_init(&ads, 100);
 
     gamepad_state_t prev_logged = {0};
@@ -296,7 +294,7 @@ static void mapper_task(void *arg)
         }
 
         gamepad_state_t out = {0};
-        set_wasd_axes(&in, &profile, now, &lx, &ly, &out.lx, &out.ly);
+        set_wasd_axes(&in, &profile, now, &left_stick, &out.lx, &out.ly);
 
         bool saturated = false;
         stick_from_mouse(&in, &profile, &out.rx, &out.ry, &saturated);
