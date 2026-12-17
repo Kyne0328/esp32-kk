@@ -50,6 +50,7 @@
 #include "gamepad_state.h"
 #include "gamepad_axis.h"
 #include "input_curve.h"
+#include "input_spring.h"
 #include "sdkconfig.h"
 
 static const char *TAG = "mapper";
@@ -189,6 +190,8 @@ static uint8_t dpad_from_keys(const hid_input_state_t *st)
 
 static void set_wasd_axes(const hid_input_state_t *in, const bridge_profile_t *profile,
                           int64_t now_us, input_vector_transition_t *stick,
+                          input_spring_stick_t *spring, uint8_t *model,
+                          int16_t *previous_x, int16_t *previous_y,
                           int16_t *out_x, int16_t *out_y)
 {
     const bool walk = (in->modifiers & MOD_LALT) != 0;
@@ -197,18 +200,36 @@ static void set_wasd_axes(const hid_input_state_t *in, const bridge_profile_t *p
     input_wasd_target(key_down(in, KEY_A), key_down(in, KEY_D), key_down(in, KEY_W),
                       key_down(in, KEY_S), AXIS_MAX, scale, &target_x, &target_y);
 
+    if (*model != profile->wasd_model) {
+        /* Preserve the actual stick position across live model switches. */
+        input_vector_transition_init(stick, *previous_x, *previous_y);
+        input_spring_stick_init(spring, *previous_x, *previous_y, now_us, AXIS_MAX);
+        *model = profile->wasd_model;
+    }
+
+    int16_t x = target_x, y = target_y;
     if (!profile->wasd_smoothing) {
-        input_vector_transition_init(stick, target_x, target_y);
+        input_vector_transition_init(stick, x, y);
+        input_spring_stick_init(spring, x, y, now_us, AXIS_MAX);
+    } else if (profile->wasd_model == 1) {
+        input_spring_stick_step(spring, target_x, target_y, now_us, AXIS_MAX,
+                                profile->wasd_rotation_dps,
+                                profile->wasd_spring_response_ms,
+                                profile->wasd_radial_speed_x100, &x, &y);
     } else {
+        const bool previously_centered = stick->target_x == 0 && stick->target_y == 0;
         const uint32_t duration_ms = (target_x == 0 && target_y == 0)
                                          ? profile->wasd_release_ms
-                                         : profile->wasd_attack_ms;
+                                         : (previously_centered ? profile->wasd_attack_ms
+                                                                : profile->wasd_turn_ms);
+        input_vector_transition_set_ease(stick, profile->wasd_ease_percent);
         input_vector_transition_set_target(stick, target_x, target_y, now_us, duration_ms);
+        input_vector_transition_step(stick, now_us, &x, &y);
     }
-    int16_t x, y;
-    input_vector_transition_step(stick, now_us, &x, &y);
     *out_x = clamp_axis(x);
     *out_y = clamp_axis(y);
+    *previous_x = *out_x;
+    *previous_y = *out_y;
 }
 
 static bool profile_hotkey_down(const hid_input_state_t *in)
@@ -239,8 +260,12 @@ static void mapper_task(void *arg)
     }
 
     input_vector_transition_t left_stick;
+    input_spring_stick_t spring_stick = {0};
+    uint8_t steering_model = 0;
+    int16_t previous_lx = 0, previous_ly = 0;
     input_transition_t ads, trigger_l, trigger_r;
     input_vector_transition_init(&left_stick, 0, 0);
+    input_spring_stick_init(&spring_stick, 0, 0, esp_timer_get_time(), AXIS_MAX);
     input_transition_init(&ads, 100);
     input_transition_init(&trigger_l, 0);
     input_transition_init(&trigger_r, 0);
@@ -269,6 +294,10 @@ static void mapper_task(void *arg)
         if (IO_SERVICE_MODE()) {
             input_transition_init(&trigger_l, 0);
             input_transition_init(&trigger_r, 0);
+            input_vector_transition_init(&left_stick, 0, 0);
+            input_spring_stick_init(&spring_stick, 0, 0, now, AXIS_MAX);
+            steering_model = 0;
+            previous_lx = previous_ly = 0;
 #if CONFIG_APP_BLE_CONFIG
             ble_config_telemetry_t telemetry = {
                 .passthrough = true,
@@ -295,7 +324,8 @@ static void mapper_task(void *arg)
         }
 
         gamepad_state_t out = {0};
-        set_wasd_axes(&in, &profile, now, &left_stick, &out.lx, &out.ly);
+        set_wasd_axes(&in, &profile, now, &left_stick, &spring_stick,
+                      &steering_model, &previous_lx, &previous_ly, &out.lx, &out.ly);
 
         bool saturated = false;
         stick_from_mouse(&in, &profile, now, &out.rx, &out.ry, &saturated);
