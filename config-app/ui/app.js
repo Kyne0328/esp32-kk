@@ -301,7 +301,7 @@
     }, 120);
   }
 
-  async function loadProfile(index) {
+  async function loadProfile(index, strict = false) {
     if (!state.connected) {
       state.selectedProfile = index;
       updateProfileTabs();
@@ -319,6 +319,7 @@
       updateProfileTabs();
       updateConnectionUi();
     } catch (error) {
+      if (strict) throw error;
       showToast(errorMessage(error), true);
     } finally {
       state.hydrating = false;
@@ -342,12 +343,15 @@
       if ($("device-dialog").open) $("device-dialog").close();
       updateConnectionUi();
       updateInfoUi();
-      await loadProfile(info.active_profile);
+      await loadProfile(info.active_profile, true);
       showToast("Bridge connected. Changes now apply live.");
     } catch (error) {
-      showToast(errorMessage(error), true);
+      state.writeEpoch++;
+      await invoke("disconnect_bridge").catch(() => {});
+      showToast(`Could not load secure bridge settings: ${errorMessage(error)}. Pair the bridge in Windows Bluetooth settings.`, true);
       state.connected = false;
       state.info = null;
+      state.profile = null;
       updateConnectionUi();
     } finally {
       state.connecting = false;
