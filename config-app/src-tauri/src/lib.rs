@@ -724,7 +724,14 @@ async fn reset_profile(index: u8, state: State<'_, AppState>) -> Result<ProfileC
         .read(&connection.bindings)
         .await
         .map_err(|err| format!("cannot read reset profile mappings: {err}"))?;
-    decode_profile(&settings, &bindings)
+    let motion = if let Some(ch) = &connection.motion {
+        Some(connection.peripheral.read(ch).await.map_err(|err| {
+            format!("cannot read reset steering values: {err}")
+        })?)
+    } else {
+        None
+    };
+    decode_profile(&settings, &bindings, motion.as_deref())
 }
 
 #[tauri::command]
