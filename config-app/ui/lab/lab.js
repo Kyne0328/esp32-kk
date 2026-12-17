@@ -459,7 +459,12 @@ const supportedTuning = {
   "walk-percent": "walk_percent",
   "mouse-smoothing": "mouse_smoothing_ms",
   "mouse-curve": "mouse_curve_strength",
-  "mouse-ads": "ads_percent"
+  "mouse-ads": "ads_percent",
+  turn: "wasd_turn_ms",
+  ease: "wasd_ease_percent",
+  "rotation-rate": "wasd_rotation_dps",
+  "spring-response": "wasd_spring_response_ms",
+  "radial-speed": "wasd_radial_speed_x100"
 };
 window.addEventListener("message", event => {
   if (event.source !== window.parent || event.origin !== window.location.origin) return;
@@ -470,16 +475,18 @@ window.addEventListener("message", event => {
     for (const [id, key] of Object.entries(supportedTuning)) {
       const control = $(id);
       if (!control || !Number.isFinite(Number(p[key]))) continue;
-      const requested = Number(p[key]);
+      const requested = Number(p[key]) / (id === "radial-speed" ? 100 : 1);
       control.value = Math.max(Number(control.min), Math.min(Number(control.max), requested));
       control.dispatchEvent(new Event("input", { bubbles: true }));
     }
+    modelSet(p.wasd_model === 1 ? "physics" : "arc");
     modeSet(p.wasd_smoothing ? "smooth" : "instant");
   } else if (message.type === "lab-export") {
     const tuning = {};
     for (const [id, key] of Object.entries(supportedTuning)) {
-      tuning[key] = Number($(id).value);
+      tuning[key] = Number($(id).value) * (id === "radial-speed" ? 100 : 1);
     }
+    tuning.wasd_model = model === "physics" ? 1 : 0;
     window.parent.postMessage({ type: "lab-compatible-tuning", tuning },
                               window.location.origin);
   }
