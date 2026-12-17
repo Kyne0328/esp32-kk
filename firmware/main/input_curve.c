@@ -84,6 +84,107 @@ void input_transition_set_target(input_transition_t *t, int16_t target, int64_t 
     }
 }
 
+static int32_t lerp_q15(int32_t start, int32_t target, int64_t progress)
+{
+    return start + (int32_t)(((int64_t)(target - start) * progress) /
+                             INPUT_CURVE_Q15_ONE);
+}
+
+/* Reuse the same ease-in/out timing as the existing scalar transitions. */
+static int64_t smooth_progress_q15(int64_t elapsed_us, uint32_t duration_ms)
+{
+    const int64_t duration_us = (int64_t)duration_ms * 1000;
+    if (duration_us <= 0 || elapsed_us >= duration_us) {
+        return INPUT_CURVE_Q15_ONE;
+    }
+    if (elapsed_us <= 0) {
+        return 0;
+    }
+    const int64_t q = elapsed_us * INPUT_CURVE_Q15_ONE / duration_us;
+    const int64_t q2 = q * q / INPUT_CURVE_Q15_ONE;
+    return q2 * (3 * INPUT_CURVE_Q15_ONE - 2 * q) / INPUT_CURVE_Q15_ONE;
+}
+
+void input_vector_transition_init(input_vector_transition_t *t, int16_t x, int16_t y)
+{
+    if (!t) return;
+    *t = (input_vector_transition_t){
+        .start_x = x, .start_y = y, .target_x = x, .target_y = y,
+        .current_x = x, .current_y = y,
+    };
+}
+
+void input_vector_transition_step(input_vector_transition_t *t, int64_t now_us,
+                                  int16_t *out_x, int16_t *out_y)
+{
+    if (!t || !out_x || !out_y) return;
+
+    if (t->active) {
+        const int64_t elapsed_us = now_us - t->start_us;
+        if (elapsed_us >= (int64_t)t->duration_ms * 1000) {
+            t->current_x = t->target_x;
+            t->current_y = t->target_y;
+            t->active = false;
+        } else if (elapsed_us > 0) {
+            const int64_t progress = smooth_progress_q15(elapsed_us, t->duration_ms);
+            const int32_t from_mag = (int32_t)isqrt_u32(
+                (uint32_t)((int32_t)t->start_x * t->start_x +
+                           (int32_t)t->start_y * t->start_y));
+            const int32_t to_mag = (int32_t)isqrt_u32(
+                (uint32_t)((int32_t)t->target_x * t->target_x +
+                           (int32_t)t->target_y * t->target_y));
+            int32_t x = lerp_q15(t->start_x, t->target_x, progress);
+            int32_t y = lerp_q15(t->start_y, t->target_y, progress);
+            const int32_t cross = (int32_t)t->start_x * t->target_y -
+                                  (int32_t)t->start_y * t->target_x;
+            const int32_t dot = (int32_t)t->start_x * t->target_x +
+                                (int32_t)t->start_y * t->target_y;
+
+            /* Normalize the interpolated heading onto an interpolated radius.
+             * This is a low-cost normalized lerp (nlerp) of the direction vectors.
+             * It preserves near-constant stick deflection while the direction rotates.
+             * For a 180-degree reversal, take the straight route through center.
+             */
+            if (from_mag > 0 && to_mag > 0 && (cross != 0 || dot >= 0)) {
+                const int32_t mixed_mag = (int32_t)isqrt_u32((uint32_t)(x * x + y * y));
+                if (mixed_mag > 0) {
+                    const int32_t radius = lerp_q15(from_mag, to_mag, progress);
+                    x = x * radius / mixed_mag;
+                    y = y * radius / mixed_mag;
+                }
+            }
+            t->current_x = (int16_t)x;
+            t->current_y = (int16_t)y;
+        }
+    }
+    *out_x = t->current_x;
+    *out_y = t->current_y;
+}
+
+void input_vector_transition_set_target(input_vector_transition_t *t, int16_t x, int16_t y,
+                                        int64_t now_us, uint32_t duration_ms)
+{
+    if (!t) return;
+    int16_t current_x, current_y;
+    input_vector_transition_step(t, now_us, &current_x, &current_y);
+    if (x == t->target_x && y == t->target_y &&
+        (t->active || (current_x == x && current_y == y))) {
+        return;
+    }
+
+    t->start_x = current_x;
+    t->start_y = current_y;
+    t->target_x = x;
+    t->target_y = y;
+    t->start_us = now_us;
+    t->duration_ms = duration_ms;
+    t->active = duration_ms > 0 && (current_x != x || current_y != y);
+    if (!t->active) {
+        t->current_x = x;
+        t->current_y = y;
+    }
+}
+
 void input_shape_radial(int16_t *x, int16_t *y, int16_t max_magnitude,
                         uint8_t strength_percent)
 {
