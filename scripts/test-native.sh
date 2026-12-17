@@ -30,3 +30,6 @@ cc -std=c11 -Wall -Wextra -Werror -I"$root/firmware/main" \
   "$root/firmware/main/hid_report_parser.c" "$root/tests/test_hid_report_parser.c" -o "$out"
 "$out"
 rm -f "$out"
+
+python3 -m py_compile "$root/scripts/capture_xinput.py" "$root/scripts/compare_input_traces.py"
+python3 -m unittest discover -s "$root/tests" -p 'test_trace_analyzer.py' -v
