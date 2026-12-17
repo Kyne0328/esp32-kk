@@ -19,6 +19,12 @@ cc -std=c11 -Wall -Wextra -Werror -I"$root/firmware/main" \
 "$out"
 rm -f "$out"
 
+out="$root/.native-test-link-health"
+cc -std=c11 -Wall -Wextra -Werror -I"$root/firmware/main" \
+  "$root/tests/test_link_health.c" -o "$out"
+"$out"
+rm -f "$out"
+
 out="$root/.native-test-accumulator"
 cc -std=c11 -Wall -Wextra -Werror -I"$root/firmware/main" \
   "$root/tests/test_input_accumulator.c" -o "$out"
