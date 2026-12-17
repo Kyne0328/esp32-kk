@@ -48,7 +48,7 @@ if(NOT CONFIG_APP_GAMEPAD_SELFTEST)
     if(CONFIG_APP_USB_PAD OR
        (CONFIG_APP_ENABLE_GAMEPAD AND
         (CONFIG_APP_ENABLE_HID_HOST OR CONFIG_APP_USB_HID_HOST)))
-        list(APPEND srcs "input_mapper.c" "input_curve.c")
+        list(APPEND srcs "input_mapper.c" "input_curve.c" "input_spring.c")
         set(app_needs_profiles ON)
     endif()
 endif()
