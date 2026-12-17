@@ -32,6 +32,7 @@
     liveWriteTimer: null,
     writeChain: Promise.resolve(),
     writeEpoch: 0,
+    writeRevision: 0,
     toastTimer: null
   };
 
@@ -255,9 +256,11 @@
     /* Serialize all GATT writes, including requests that are still in flight when
      * a new slider event arrives. Never let an old session write to a new bridge. */
     const epoch = state.writeEpoch;
+    const revision = ++state.writeRevision;
     const snapshot = { ...profile, bindings: profile.bindings.slice() };
     const operation = state.writeChain.then(async () => {
-      if (!state.connected || epoch !== state.writeEpoch) return false;
+      if (!state.connected || epoch !== state.writeEpoch ||
+          revision !== state.writeRevision) return false;
       await invoke("write_profile", { profile: snapshot });
       if (epoch !== state.writeEpoch) return false;
       state.unsaved = true;
