@@ -835,10 +835,9 @@ bool ble_gamepad_send(const gamepad_state_t *state)
 /* ---------------------------------------------------------------- selftest */
 
 #if CONFIG_APP_GAMEPAD_SELFTEST
-/* Eight steps around a circle of radius 100 - enough to see movement in joy.cpl, and
- * it needs no floating-point arithmetic. */
-static const int8_t s_circle_x[8] = {100, 71, 0, -71, -100, -71, 0, 71};
-static const int8_t s_circle_y[8] = {0, 71, 100, 71, 0, -71, -100, -71};
+/* Eight steps around a circle of radius approximately 25k in 16-bit stick units. */
+static const int16_t s_circle_x[8] = {25000, 17678, 0, -17678, -25000, -17678, 0, 17678};
+static const int16_t s_circle_y[8] = {0, 17678, 25000, 17678, 0, -17678, -25000, -17678};
 
 static void selftest_step(uint32_t tick)
 {
