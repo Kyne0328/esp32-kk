@@ -17,9 +17,9 @@ static void put_le16(uint8_t *dst, int16_t v)
 void xinput_encode_report(const gamepad_state_t *state,
                           uint8_t r[XINPUT_WIRE_REPORT_LEN])
 {
-    memset(r, 0, sizeof(r));
+    memset(r, 0, XINPUT_WIRE_REPORT_LEN);
     r[0] = 0x00;
-    r[1] = XINPUT_IN_REPORT_LEN;
+    r[1] = XINPUT_WIRE_REPORT_LEN;
 
     /*
      * Byte 2: D-pad (bits 0..3 = up, down, left, right), Start, Back, L3, R3.
