@@ -32,7 +32,7 @@ if(NOT CONFIG_APP_ENABLE_HID_HOST)
 endif()
 
 if(CONFIG_APP_USB_PAD)
-    list(APPEND srcs "usb_pad.c")
+    list(APPEND srcs "usb_pad.c" "xinput_report.c")
     list(APPEND reqs espressif__esp_tinyusb)
 endif()
 
