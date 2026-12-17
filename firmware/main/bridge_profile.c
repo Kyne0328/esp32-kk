@@ -1,6 +1,7 @@
 #include "bridge_profile.h"
 
 #include <string.h>
+#include <stddef.h>
 
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -20,12 +21,39 @@
 
 static const char *TAG = "profile";
 static const char *NVS_NS = "bridge_cfg";
-static const char *NVS_PROFILES = "profiles_v3";
+static const char *NVS_PROFILES = "profiles_v4";
+static const char *NVS_PROFILES_V3 = "profiles_v3";
 
 typedef struct {
     uint32_t version;
     bridge_profile_t profiles[BRIDGE_PROFILE_COUNT];
 } profile_store_t;
+
+/* Exact persisted v3 layout, before the motion fields were appended. */
+typedef struct {
+    char name[12];
+    bool wasd_smoothing;
+    uint16_t wasd_attack_ms;
+    uint16_t wasd_release_ms;
+    uint8_t walk_percent;
+    uint16_t mouse_scale_div;
+    uint16_t mouse_smoothing_ms;
+    uint8_t mouse_curve_strength;
+    uint8_t ads_percent;
+    uint16_t ads_blend_ms;
+    uint8_t wheel_up_button;
+    uint8_t wheel_down_button;
+    uint16_t wheel_pulse_ms;
+    bridge_binding_t bindings[BRIDGE_BINDING_COUNT];
+} bridge_profile_v3_t;
+
+typedef struct {
+    uint32_t version;
+    bridge_profile_v3_t profiles[BRIDGE_PROFILE_COUNT];
+} profile_store_v3_t;
+
+_Static_assert(offsetof(bridge_profile_t, wasd_model) >= sizeof(bridge_profile_v3_t),
+               "legacy profile size must fit in new profile layout");
 
 static profile_store_t s_store;
 static uint8_t s_active;
@@ -52,6 +80,12 @@ static bridge_profile_t make_profile(const char *name, bool wasd_smoothing,
         .wheel_up_button = CONFIG_APP_WHEEL_UP_BUTTON,
         .wheel_down_button = CONFIG_APP_WHEEL_DOWN_BUTTON,
         .wheel_pulse_ms = CONFIG_APP_WHEEL_PULSE_MS,
+        .wasd_model = 0,
+        .wasd_turn_ms = 90,
+        .wasd_ease_percent = 100,
+        .wasd_rotation_dps = 540,
+        .wasd_spring_response_ms = 90,
+        .wasd_radial_speed_x100 = 600,
         .bindings = {
             BIND(BRIDGE_BIND_MOUSE_BUTTON, 0x01, CONFIG_APP_BIND_MOUSE1_BUTTON),
             BIND(BRIDGE_BIND_MOUSE_BUTTON, 0x02, CONFIG_APP_BIND_MOUSE2_BUTTON),
@@ -138,7 +172,13 @@ static bool profile_valid(const bridge_profile_t *p)
         p->ads_blend_ms > 250 ||
         p->wheel_up_button > 12 ||
         p->wheel_down_button > 12 ||
-        p->wheel_pulse_ms < 1 || p->wheel_pulse_ms > 250) {
+        p->wheel_pulse_ms < 1 || p->wheel_pulse_ms > 250 ||
+        p->wasd_model > 1 ||
+        p->wasd_turn_ms > 320 ||
+        p->wasd_ease_percent > 100 ||
+        p->wasd_rotation_dps < 90 || p->wasd_rotation_dps > 1440 ||
+        p->wasd_spring_response_ms < 15 || p->wasd_spring_response_ms > 240 ||
+        p->wasd_radial_speed_x100 < 100 || p->wasd_radial_speed_x100 > 1200) {
         return false;
     }
 
