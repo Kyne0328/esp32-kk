@@ -26,8 +26,9 @@ Rebuilding with changed menuconfig values therefore takes effect on the next boo
 ## WASD
 
 The target vector is calculated first. Opposite keys cancel. Diagonals are normalized to the
-same circular magnitude as cardinal movement. If smoothing is enabled, each axis moves from its
-actual current output toward the new target with smoothstep:
+same circular magnitude as cardinal movement. If smoothing is enabled, the two-dimensional
+stick vector follows a radius-preserving arc when moving between nonzero directions, while
+magnitude ramps apply on press and release. Timing uses smoothstep:
 
     f(t) = 3t^2 - 2t^3
 
@@ -45,7 +46,7 @@ restarting at zero.
 The processing order is:
 
     accumulated HID deltas
-      -> time-based EMA
+      -> elapsed-time EMA (measured microseconds; not idealized task ticks)
       -> sensitivity scaling
       -> circular clamp
       -> radial response curve
@@ -120,7 +121,7 @@ or save the monitor output and run:
 Useful interpretation:
 
 - high saturation percentage: raise APP_MOUSE_SCALE_DIV or soften the curve;
-- right stick never approaches 127 during fast movement: reduce APP_MOUSE_SCALE_DIV;
+- right stick never approaches 32767 during fast movement: reduce APP_MOUSE_SCALE_DIV;
 - slow aiming feels stepped: increase EMA modestly or increase soft-center curve strength;
 - fast turns feel delayed: reduce EMA before changing sensitivity.
 
