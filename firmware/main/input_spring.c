@@ -57,6 +57,10 @@ void input_spring_stick_step(input_spring_stick_t *s, int16_t target_x,
         fabsf(err) > 2.45f) {
         s->reversing = true;
     }
+    if (s->reversing && fabsf(err) < 0.80f) {
+        /* The player returned to the original direction before reversing. */
+        s->reversing = false;
+    }
     float radius_goal = desired_radius;
     if (s->reversing) {
         radius_goal = 0.0f;
@@ -66,7 +70,10 @@ void input_spring_stick_step(input_spring_stick_t *s, int16_t target_x,
             s->heading_rad = target_heading;
             s->angular_speed_rad_s = 0.0f;
             s->reversing = false;
-            radius_goal = desired_radius;
+            /* Deliberately emit the true center before moving the other way. */
+            *out_x = 0;
+            *out_y = 0;
+            return;
         }
     }
 
