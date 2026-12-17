@@ -560,6 +560,7 @@ async fn read_profile(index: u8, state: State<'_, AppState>) -> Result<ProfileCo
 async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Result<(), String> {
     let settings = encode_settings(&profile)?;
     let bindings = encode_bindings(&profile)?;
+    let motion = encode_motion(&profile)?;
     let guard = state.connection.lock().await;
     let connection = guard
         .as_ref()
@@ -578,7 +579,21 @@ async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Re
         .read(&connection.bindings)
         .await
         .map_err(|err| format!("cannot snapshot profile bindings: {err}"))?;
-    if previous_settings.len() != settings.len() || previous_bindings.len() != bindings.len() {
+    let previous_motion = if let Some(ch) = &connection.motion {
+        Some(
+            connection
+                .peripheral
+                .read(ch)
+                .await
+                .map_err(|err| format!("cannot snapshot steering values: {err}"))?,
+        )
+    } else {
+        None
+    };
+    if previous_settings.len() != settings.len()
+        || previous_bindings.len() != bindings.len()
+        || previous_motion.as_ref().is_some_and(|data| data.len() != motion.len())
+    {
         return Err("bridge profile schema differs from desktop app".to_string());
     }
 
@@ -593,6 +608,13 @@ async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Re
             .write(&connection.bindings, &bindings, WriteType::WithResponse)
             .await
             .map_err(|err| format!("cannot update profile mappings: {err}"))?;
+        if let Some(ch) = &connection.motion {
+            connection
+                .peripheral
+                .write(ch, &motion, WriteType::WithResponse)
+                .await
+                .map_err(|err| format!("cannot update steering values: {err}"))?;
+        }
         let stored_settings = connection
             .peripheral
             .read(&connection.settings)
@@ -603,7 +625,17 @@ async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Re
             .read(&connection.bindings)
             .await
             .map_err(|err| format!("cannot verify profile mappings: {err}"))?;
-        if stored_settings != settings || stored_bindings != bindings {
+        let stored_motion = if let Some(ch) = &connection.motion {
+            Some(connection.peripheral.read(ch).await.map_err(|err| {
+                format!("cannot verify steering values: {err}")
+            })?)
+        } else {
+            None
+        };
+        if stored_settings != settings
+            || stored_bindings != bindings
+            || stored_motion.as_deref().is_some_and(|data| data != motion)
+        {
             return Err("bridge returned different values after profile update".to_string());
         }
         Ok(())
@@ -629,7 +661,15 @@ async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Re
                 WriteType::WithResponse,
             )
             .await;
-        if restore_settings.is_err() || restore_bindings.is_err() {
+        let restore_motion = if let (Some(ch), Some(data)) = (&connection.motion, &previous_motion) {
+            connection
+                .peripheral
+                .write(ch, data, WriteType::WithResponse)
+                .await
+        } else {
+            Ok(())
+        };
+        if restore_settings.is_err() || restore_bindings.is_err() || restore_motion.is_err() {
             return Err(format!(
                 "{reason}; rollback failed, reconnect and verify the profile"
             ));
