@@ -34,9 +34,9 @@ Most simple KBM-to-controller adapters map keys to fixed stick coordinates. That
 
 This project instead treats keyboard input as a **target direction** and generates a continuous analog-stick trajectory toward it.
 
-- **Measured WASD motion model** — attack, release, turning, opening variation, settling and held drift.
-- **Measured radial behavior** — normal movement targets the outer radius; Walk uses a configurable baseline with bounded held-radius variation.
-- **Mouse → right stick shaping** — sensitivity, EMA smoothing, radial response curve and ADS blending.
+- **Stateful WASD dynamics** — persistent position/velocity state, bounded acceleration, through-center reversals, measured opening/settling and exact-zero release.
+- **Measured radial behavior** — normal movement targets the outer radius; Walk uses a configurable deterministic baseline. Timer-driven held drift is off by default.
+- **Mouse → right stick dynamics** — sensitivity, EMA smoothing, radial response, ADS, bounded velocity/acceleration and deterministic recentering.
 - **Profiles** — Raw, FPS and Precision, with persistent NVS storage.
 - **Live BLE configuration** — tune the bridge without reflashing or disconnecting XInput.
 - **Cyclone 2 USB profile** — the main USB build uses the measured <code>3537:1053</code> Cyclone 2 identity and two-interface USB layout.
