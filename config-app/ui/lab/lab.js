@@ -6,6 +6,7 @@ const graph=$('history'), gctx=graph.getContext('2d');
 const keyboard=new Set(), pointerKeys=new Map(), demoKeys=new Set();
 const allKeys=['w','a','s','d','alt','space','shift','control','e','q','r','f','tab','escape'];
 const controls=['attack','turn','release','ease','swing','settle','wander','tempo'];
+const radialControls=['run-min','run-max','walk-min','walk-max','radius-wander','radius-tempo'];
 const motionControls=new Set(['attack','turn','release','ease']);
 const presets={snappy:[35,65,55,65,5.5,550,0.35,550],balanced:[90,160,125,85,9,900,0.8,750],soft:[170,245,220,100,12,1300,1.3,1050],reset:[90,160,125,85,9,900,0.8,750]};
 let mode='smooth', model='arc', from={x:0,y:0}, to={x:0,y:0}, current={x:0,y:0}, begun=performance.now(), duration=0;
@@ -151,18 +152,34 @@ document.querySelectorAll('.binding').forEach(button=>{
 // Variation is layered after the nominal motion model, matching firmware semantics.
 let rng=0x7bdfbf91;
 let variation={angle:0,goal:0,lastUpdate:performance.now(),nextGoalAt:0,
-  moveAt:0,moveOffset:0,moveNumber:0};
+  moveAt:0,moveOffset:0,moveNumber:0,radiusBase:1,radius:1,radiusGoal:0,
+  nextRadiusGoalAt:0,walkLast:false,activeLast:false};
 function random01(){rng ^= rng << 13; rng ^= rng >>> 17; rng ^= rng << 5;return (rng>>>0)/4294967296;}
+function radialBounds(walk){
+  let low=value(walk?'walk-min':'run-min')/100;
+  let high=value(walk?'walk-max':'run-max')/100;
+  if(high<low)[low,high]=[high,low];
+  return [clamp(low,.01,1),clamp(high,.01,1)];
+}
+function sampleRadius(walk,resetCurrent=false){
+  const [low,high]=radialBounds(walk);
+  variation.radiusBase=low+(high-low)*random01();
+  if(resetCurrent||!variation.activeLast)variation.radius=variation.radiusBase;
+  variation.radiusGoal=0;
+  variation.nextRadiusGoalAt=0;
+  variation.walkLast=walk;
+}
 function newMoveVariation(now){
   if(len(to)<.006)return;
   const strength=value('swing');
-  // Each direction change starts an independent visual trajectory.
   const sign=random01()<.5?-1:1;
   variation.moveOffset=sign*strength*(.35+.65*random01());
   variation.moveAt=now;
   variation.moveNumber++;
   variation.nextGoalAt=0;
-  $('variationstatus').textContent='Move '+variation.moveNumber+' · opening '+(variation.moveOffset>=0?'+':'')+variation.moveOffset.toFixed(2)+'° → settling toward target';
+  sampleRadius(walkToggled||activeKeys().has('alt'),!variation.activeLast);
+  variation.activeLast=true;
+  $('variationstatus').textContent='Move '+variation.moveNumber+' · opening '+(variation.moveOffset>=0?'+':'')+variation.moveOffset.toFixed(2)+'° · radius '+(variation.radiusBase*100).toFixed(1)+'%';
 }
 function newSample(){
   rng=(Math.random()*4294967295)>>>0||1;
@@ -178,7 +195,8 @@ function targetFrom(keys){
   const x=Number(keys.has('d'))-Number(keys.has('a'));
   const y=Number(keys.has('s'))-Number(keys.has('w'));
   const l=Math.hypot(x,y);
-  const scale=(walkToggled||keys.has('alt'))?value('walk-percent')/100:1;
+  const walk=walkToggled||keys.has('alt');
+  const scale=mode==='instant'&&walk?value('walk-percent')/100:1;
   return l?{x:x/l*scale,y:y/l*scale}:{x:0,y:0};
 }
 function inputLabel(keys){const parts=['w','a','s','d'].filter(k=>keys.has(k)).map(k=>k.toUpperCase());return parts.length?parts.join(' + ')+((walkToggled||keys.has('alt'))?' · walk':''):'No input';}
@@ -200,33 +218,57 @@ function value(id){return Number($(id).value);}
 function displayVariation(now,base){
  const elapsed=clamp(now-variation.lastUpdate,0,100);
  variation.lastUpdate=now;
- if(mode==='instant'||len(base)<.006||len(to)<.006){
-   variation.angle=0;
-   variation.nextGoalAt=0;
+ if(mode==='instant'){
+   variation.angle=0;variation.nextGoalAt=0;variation.nextRadiusGoalAt=0;
    return {...base};
  }
+ const targetActive=len(to)>=.006;
+ if(len(base)<.006&&!targetActive){
+   variation.angle=0;variation.nextGoalAt=0;variation.nextRadiusGoalAt=0;
+   variation.radiusGoal=0;variation.activeLast=false;
+   return {...base};
+ }
+
  const drift=value('wander');
- if(drift>0){
+ if(targetActive&&drift>0){
    if(variation.nextGoalAt===0||now>=variation.nextGoalAt){
      variation.goal=(random01()*2-1)*drift;
      variation.nextGoalAt=now+value('tempo');
    }
- }else variation.goal=0;
+ }else{
+   variation.goal=0;
+   variation.nextGoalAt=0;
+ }
+
  const age=Math.max(0,now-variation.moveAt);
  const settle=Math.max(100,value('settle'));
- // A brief onset keeps the visual movement continuous at the key transition.
- // The large per-move excursion then decays toward zero. Small residual drift
- // remains so holding a direction does not freeze the preview.
- const onset=1-Math.exp(-age/55);
- const envelope=onset*Math.exp(-age/(settle*.38));
- const opening=variation.moveOffset*envelope;
+ const opening=targetActive?variation.moveOffset*Math.exp(-3*age/settle):0;
  const desired=opening+variation.goal;
  const responsiveness=1-Math.exp(-elapsed/42);
  variation.angle=lerp(variation.angle,desired,responsiveness);
+
+ if(targetActive){
+   const walk=walkToggled||activeKeys().has('alt');
+   const [low,high]=radialBounds(walk);
+   const radialDrift=value('radius-wander')/100;
+   if(radialDrift>0&&(variation.nextRadiusGoalAt===0||now>=variation.nextRadiusGoalAt)){
+     variation.radiusGoal=(random01()*2-1)*radialDrift;
+     variation.nextRadiusGoalAt=now+value('radius-tempo');
+   }else if(radialDrift===0){
+     variation.radiusGoal=0;
+     variation.nextRadiusGoalAt=0;
+   }
+   const desiredRadius=clamp(variation.radiusBase+variation.radiusGoal,low,high);
+   variation.radius=lerp(variation.radius,desiredRadius,1-Math.exp(-elapsed/160));
+ }else{
+   variation.radiusGoal=0;
+   variation.nextRadiusGoalAt=0;
+ }
+
+ const scaled={x:base.x*variation.radius,y:base.y*variation.radius};
  const radians=variation.angle*Math.PI/180;
  const cos=Math.cos(radians),sin=Math.sin(radians);
- let x=base.x*cos-base.y*sin,y=base.x*sin+base.y*cos;
- // The illustration never reverses a component explicitly requested by keys.
+ let x=scaled.x*cos-scaled.y*sin,y=scaled.x*sin+scaled.y*cos;
  if(Math.abs(to.x)>.01&&x*to.x<0)x=0;
  if(Math.abs(to.y)>.01&&y*to.y<0)y=0;
  return {x,y};
@@ -307,13 +349,23 @@ function keepRequestedHemisphere(vector,target){
 }
 function retarget(now){
  const keys=activeKeys(),target=targetFrom(keys);
- if(Math.abs(target.x-to.x)<1e-8&&Math.abs(target.y-to.y)<1e-8)return;
+ const walk=walkToggled||keys.has('alt');
+ const sameTarget=Math.abs(target.x-to.x)<1e-8&&Math.abs(target.y-to.y)<1e-8;
+ if(sameTarget){
+   if(mode==='smooth'&&len(target)>.006&&walk!==variation.walkLast){
+     sampleRadius(walk,false);
+     variation.activeLast=true;
+     $('variationstatus').textContent='Walk/run change · new radius '+(variation.radiusBase*100).toFixed(1)+'%';
+   }
+   variation.walkLast=walk;
+   return;
+ }
  current=mode==='instant'?{...to}:(model==='physics'?{...current}:sample(now));from={...current};to=target;begun=now;
  const a=len(from),b=len(to);
  duration=mode==='instant'?0:(b<1e-5?value('release'):a<1e-5?value('attack'):value('turn'));
  if(duration===0){current={...to};physicsInit(current);}
  if(len(to)>.006)newMoveVariation(now);
- else $('variationstatus').textContent='Released · returning to center';
+ else $('variationstatus').textContent='Released · angle and radius returning continuously';
  trace=[];
 }
 function clearDemo(){if(demos){demos=null;demoKeys.clear();$('phase').textContent='Idle';$('demo').textContent='▶ W → W+D → D';$('reverse-demo').textContent='↔ W → S reversal';}}
@@ -381,6 +433,27 @@ for(const id of ['rotation-rate','spring-response','radial-speed','walk-percent'
    if(id==='walk-percent')retarget(performance.now());
  });
 }
+function bindRadialPair(minId,maxId){
+ const sync=changedMin=>{
+   let min=value(minId),max=value(maxId);
+   if(min>max){
+     if(changedMin){max=min;$(maxId).value=max;}
+     else{min=max;$(minId).value=min;}
+   }
+   $(minId+'out').textContent=min+'%';
+   $(maxId+'out').textContent=max+'%';
+   const walk=walkToggled||activeKeys().has('alt');
+   const [low,high]=radialBounds(walk);
+   variation.radiusBase=clamp(variation.radiusBase,low,high);
+   variation.radius=clamp(variation.radius,low,high);
+ };
+ $(minId).addEventListener('input',()=>sync(true));
+ $(maxId).addEventListener('input',()=>sync(false));
+}
+bindRadialPair('run-min','run-max');
+bindRadialPair('walk-min','walk-max');
+$('radius-wander').addEventListener('input',()=>{$('radius-wanderout').textContent=value('radius-wander').toFixed(2)+'%';});
+$('radius-tempo').addEventListener('input',()=>{$('radius-tempoout').textContent=value('radius-tempo')+' ms';});
 $('walk-toggle').addEventListener('click',()=>{
  walkToggled=!walkToggled;
  $('walk-toggle').setAttribute('aria-pressed',String(walkToggled));
@@ -422,7 +495,7 @@ function paintStick(now){const {w,h,dpr}=resize(canvas);ctx.setTransform(dpr,0,0
  ctx.strokeStyle='#344658';ctx.lineWidth=1;ctx.setLineDash([4,6]);ctx.beginPath();ctx.moveTo(cx-r-17,cy);ctx.lineTo(cx+r+17,cy);ctx.moveTo(cx,cy-r-17);ctx.lineTo(cx,cy+r+17);ctx.stroke();ctx.setLineDash([]);
  ctx.font='700 11px system-ui';ctx.fillStyle='#758ba0';ctx.textAlign='center';ctx.fillText('W',cx,cy-r-24);ctx.fillText('S',cx,cy+r+31);ctx.fillText('A',cx-r-27,cy+4);ctx.fillText('D',cx+r+27,cy+4);
  const px=v=>cx+v.x*r,py=v=>cy+v.y*r;
- if(len(to)>.005){ctx.beginPath();ctx.arc(px(to),py(to),9,0,Math.PI*2);ctx.strokeStyle='#88baff';ctx.lineWidth=2;ctx.stroke();ctx.beginPath();ctx.arc(px(to),py(to),2,0,Math.PI*2);ctx.fillStyle='#88baff';ctx.fill();}
+ if(len(to)>.005){const requested=mode==='smooth'?{x:to.x*variation.radiusBase,y:to.y*variation.radiusBase}:to;ctx.beginPath();ctx.arc(px(requested),py(requested),9,0,Math.PI*2);ctx.strokeStyle='#88baff';ctx.lineWidth=2;ctx.stroke();ctx.beginPath();ctx.arc(px(requested),py(requested),2,0,Math.PI*2);ctx.fillStyle='#88baff';ctx.fill();}
  if(len(current)>.005){ctx.beginPath();ctx.arc(px(current),py(current),6,0,Math.PI*2);ctx.lineWidth=1.6;ctx.strokeStyle='#f3c77f';ctx.stroke();}
  trace.push({x:shown.x,y:shown.y,at:now});trace=trace.filter(a=>now-a.at<650).slice(-85);
  if(trace.length>1){for(let i=1;i<trace.length;i++){const a=trace[i-1],b=trace[i];const f=clamp(1-(now-b.at)/650,0,1);ctx.strokeStyle=`rgba(123,223,191,${f*.55})`;ctx.lineWidth=2.3;ctx.beginPath();ctx.moveTo(px(a),py(a));ctx.lineTo(px(b),py(b));ctx.stroke();}}
@@ -468,9 +541,15 @@ const supportedTuning = {
   swing: "wasd_opening_variation_x100",
   settle: "wasd_settle_ms",
   wander: "wasd_held_drift_x100",
-  tempo: "wasd_variation_pace_ms"
+  tempo: "wasd_variation_pace_ms",
+  "run-min": "wasd_normal_min_percent",
+  "run-max": "wasd_normal_max_percent",
+  "walk-min": "wasd_walk_min_percent",
+  "walk-max": "wasd_walk_max_percent",
+  "radius-wander": "wasd_held_radius_drift_x100",
+  "radius-tempo": "wasd_radius_variation_pace_ms"
 };
-const hundredScaleControls=new Set(["radial-speed","swing","wander"]);
+const hundredScaleControls=new Set(["radial-speed","swing","wander","radius-wander"]);
 window.addEventListener("message", event => {
   if (event.source !== window.parent || event.origin !== window.location.origin) return;
   const message = event.data;
@@ -498,7 +577,8 @@ window.addEventListener("message", event => {
 });
 // Local-only variation preferences survive app restarts; these values never
 // appear in BLE settings or firmware profiles.
-const previewPreferenceIds = ["swing", "settle", "wander", "tempo"];
+const previewPreferenceIds = ["swing", "settle", "wander", "tempo",
+  "run-min", "run-max", "walk-min", "walk-max", "radius-wander", "radius-tempo"];
 const previewStorageKey = "kbm-input-lab-preview-v1";
 try {
   const saved = JSON.parse(localStorage.getItem(previewStorageKey) || "null");
