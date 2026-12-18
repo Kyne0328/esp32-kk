@@ -19,6 +19,9 @@ typedef struct {
     uint8_t walk_max_percent;
     uint16_t held_radius_drift_x100;
     uint16_t radius_variation_pace_ms;
+
+    /* Deterministic physical-stick coupling. Keep zero until measured. */
+    uint8_t turn_pull_in_percent;
 } input_stick_variation_config_t;
 
 typedef struct {
@@ -35,6 +38,7 @@ typedef struct {
     float move_radius_percent;
     float radius_percent;
     float radius_goal_offset_percent;
+    float turn_pull_in_percent;
     bool walk_last;
     bool radial_initialized;
     bool enabled_last;
