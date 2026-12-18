@@ -56,5 +56,6 @@ cc -std=c11 -Wall -Wextra -Werror -I"$root/firmware/main" \
 "$out"
 rm -f "$out"
 
-python3 -m py_compile "$root/scripts/capture_xinput.py" "$root/scripts/compare_input_traces.py"
-python3 -m unittest discover -s "$root/tests" -p 'test_trace_analyzer.py' -v
+python3 -m py_compile "$root/scripts/capture_xinput.py" "$root/scripts/compare_input_traces.py" \
+  "$root/scripts/analyze_stick_physics.py"
+python3 -m unittest discover -s "$root/tests" -p 'test_*analyzer.py' -v
