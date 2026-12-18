@@ -129,6 +129,32 @@ static void test_held_radius_moves_smoothly_inside_bounds(void)
     assert(fabsf(max_seen - first) > 0.01f || fabsf(min_seen - first) > 0.01f);
 }
 
+static void test_walk_toggle_resamples_radius_without_reopening_angle(void)
+{
+    input_stick_variation_t state;
+    input_stick_variation_config_t config = base_config();
+    config.opening_variation_x100 = 900;
+    input_stick_variation_init(&state, 0xabcdef01u, 0);
+
+    int16_t x = 0;
+    int16_t y = -AXIS_MAX;
+    input_stick_variation_apply(&state, true, false, 0, -AXIS_MAX,
+                                &config, 1000, AXIS_MAX, &x, &y);
+    const float opening = state.move_offset_deg;
+    const int64_t move_at = state.move_at_us;
+    const float normal_radius = state.move_radius_percent;
+
+    x = 0;
+    y = -AXIS_MAX;
+    input_stick_variation_apply(&state, true, true, 0, -AXIS_MAX,
+                                &config, 2000, AXIS_MAX, &x, &y);
+
+    assert(state.move_offset_deg == opening);
+    assert(state.move_at_us == move_at);
+    assert(state.move_radius_percent != normal_radius);
+    assert(state.move_radius_percent >= 20.0f && state.move_radius_percent <= 45.0f);
+}
+
 static void test_release_does_not_jump_outward(void)
 {
     input_stick_variation_t state;
@@ -182,6 +208,7 @@ int main(void)
     test_per_move_normal_radius_stays_in_range();
     test_walk_radius_stays_in_range();
     test_held_radius_moves_smoothly_inside_bounds();
+    test_walk_toggle_resamples_radius_without_reopening_angle();
     test_release_does_not_jump_outward();
     test_angular_variation_preserves_requested_quadrant();
     puts("input variation tests passed");
