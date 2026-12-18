@@ -1,22 +1,17 @@
 /*
- * USB gamepad: presents an Xbox 360 wired controller (XInput) over USB.
+ * USB gamepad: presents the owner's captured GameSir Cyclone 2 wired XInput identity.
  *
- * WHY THE XBOX 360 AND NOT THE SERIES X. Windows binds its XInput driver by matching the
- * USB device ID, and the match list is in C:\Windows\INF\xusb22.inf - read off this machine:
+ * Default physical identity:
+ *   VID:PID      3537:1053
+ *   bcdDevice    0x0352
+ *   product      "Xbox 360 Controller for Windows"
+ *   interface 0  FF/5D/01 XUSB (xusb22)
+ *   interface 1  HID 1.10 with the Cyclone auxiliary/vendor report descriptor
  *
- *     %XUSB22.DeviceName.Wired%=CC_Install, USB\Vid_045E&Pid_028E   <- Xbox 360 wired
- *     %XUSB22.DeviceName%=CC_Install,       USB\Vid_045E&Pid_0719   <- 360 wireless receiver
- *     %XUSB22.DeviceName.Jump%=CC_Install,  USB\Vid_045E&Pid_028F   <- play and charge
- *
- * VID/PID only - no interface class in the match. The Series X pad speaks GIP over USB and
- * is served by xboxgip.sys, a different and far larger protocol. So over USB the 360 wired
- * pad is the right thing to emulate; games still see a plain XInput controller.
- *
- * AND WHY THE BLE DESCRIPTOR DOES NOT TRANSFER. Our BLE profile works because
- * xinputhid.inf binds BTHLEDevice VID&02045E PID&0B13 over HID. That file contains ZERO
- * "USB\" entries (checked), so a USB HID device with the same identity gets the generic
- * driver and no XInput. USB XInput is not HID at all: it is a vendor-specific interface
- * (0xFF / 0x5D / 0x01) with two interrupt endpoints and no report descriptor.
+ * Windows enumerates the parent as a composite USB device, binds xusb22 to interface 0,
+ * and exposes the usual XInput child while interface 1 remains available to HID software.
+ * The descriptor bytes and endpoint intervals are checked against the captured controller
+ * by scripts/check_xinput_descriptor.py.
  */
 #pragma once
 
@@ -38,7 +33,7 @@ esp_err_t usb_pad_start(void);
 bool usb_pad_is_ready(void);
 
 /*
- * Converts the mapper's state into a 20-byte XInput report and queues it on EP 0x81.
+ * Converts the mapper's state into a 20-byte XInput report and queues it on EP 0x82.
  * Returns true when the report was accepted (or was identical to the last one, which is
  * deliberately not resent). Mirrors ble_gamepad_send()'s contract.
  */
@@ -57,13 +52,12 @@ void usb_pad_get_rumble(uint8_t *left, uint8_t *right);
  * PASSTHROUGH MODE. The chip carries two USB identities and only one can be on the bus at a
  * time, so switching means disconnecting and re-enumerating as the other one:
  *
- *   gamepad      VID 0x045E PID 0x028E   vendor XInput interface, bound by xusb22
- *   passthrough  VID 0x303A PID 0x4004   one HID interface, keyboard + mouse by report ID
+ *   gamepad      VID 0x3537 PID 0x1053   Cyclone 2 composite XUSB + auxiliary HID
+ *   passthrough  VID 0x303A PID 0x4004   plain HID keyboard + mouse
  *
- * WHY NOT ONE COMPOSITE DEVICE: xusb22 binds at DEVICE level, not per interface - the real
- * Xbox 360 pad has four interfaces and the driver owns all of them. Keyboard and mouse
- * interfaces under the same VID/PID would be swallowed by it and never reach Windows as input
- * devices. The pad therefore disappears while passthrough is active.
+ * The Cyclone identity is already composite. Passthrough remains a separate identity because
+ * it intentionally exposes the physical keyboard/mouse directly instead of the Cyclone's
+ * auxiliary HID protocol; switching still disconnects XInput while passthrough is active.
  */
 
 /* Asks for a mode. Safe from any task: it only records the request. */
