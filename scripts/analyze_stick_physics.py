@@ -301,6 +301,93 @@ def axis_step_summary(values: list[int]) -> dict:
     }
 
 
+def analyze_opening(samples: list[dict[str, float | int]],
+                    active_threshold: float = 15.0,
+                    min_hold_ms: float = 700.0,
+                    opening_window_ms: float = 400.0) -> dict:
+    cycles = []
+    for start, end in active_runs(samples, active_threshold):
+        if duration_ms(samples, start, end) < min_hold_ms:
+            continue
+        steady_start, steady_end = trim_run(samples, start, end, 0.25)
+        steady_angles = [
+            float(sample["angle"])
+            for sample in samples[steady_start:steady_end + 1]
+            if sample["angle"] is not None and float(sample["radius"]) >= 20.0
+        ]
+        steady_angle, _ = circular_stats(steady_angles)
+        if steady_angle is None:
+            continue
+
+        start_time = int(samples[start]["time_ns"])
+        opening_points = []
+        for index in range(start, end + 1):
+            sample = samples[index]
+            elapsed_ms = (int(sample["time_ns"]) - start_time) / 1_000_000.0
+            if elapsed_ms > opening_window_ms:
+                break
+            if float(sample["radius"]) < 20.0 or sample["angle"] is None:
+                continue
+            error = abs(shortest_angle_delta(float(sample["angle"]), steady_angle))
+            opening_points.append((index, elapsed_ms, error))
+        if not opening_points:
+            continue
+
+        peak_position = max(range(len(opening_points)), key=lambda i: opening_points[i][2])
+        peak_error = opening_points[peak_position][2]
+        settle_threshold = max(0.5, peak_error * 0.20)
+        settle_ms = None
+        for position in range(peak_position, len(opening_points)):
+            _, elapsed_ms, error = opening_points[position]
+            if error > settle_threshold:
+                continue
+            horizon = elapsed_ms + 100.0
+            following = [
+                point[2] for point in opening_points[position:]
+                if point[1] <= horizon
+            ]
+            if following and max(following) <= settle_threshold:
+                settle_ms = elapsed_ms
+                break
+
+        cycles.append({
+            "steady_angle_deg": rounded(steady_angle),
+            "opening_peak_error_deg": rounded(peak_error),
+            "settle_to_20pct_ms": rounded(settle_ms),
+        })
+
+    if not cycles:
+        raise ValueError("no opening segments met the hold/angle requirements")
+
+    peaks = [float(cycle["opening_peak_error_deg"]) for cycle in cycles]
+    settles = [
+        float(cycle["settle_to_20pct_ms"])
+        for cycle in cycles if cycle["settle_to_20pct_ms"] is not None
+    ]
+    p90_peak = percentile(peaks, 0.90) or max(peaks)
+    settle_median = statistics.median(settles) if settles else None
+    recommended_settle = (
+        int(round(max(200.0, min(2000.0, settle_median)) / 50.0) * 50)
+        if settle_median is not None else None
+    )
+    return {
+        "scenario": "opening",
+        "cycle_count": len(cycles),
+        "cycles": cycles,
+        "opening_peak_error_deg": summarize_values(peaks),
+        "settle_to_20pct_ms": summarize_values(settles),
+        "recommendations": {
+            "wasd_opening_variation_x100_p90": min(1600, int(round(p90_peak * 100.0))),
+            "wasd_settle_ms_p50": recommended_settle,
+        },
+        "interpretation": (
+            "Opening error is measured relative to each hold's later steady heading and ignores "
+            "very small radii where direction is poorly defined. It includes thumb motion and "
+            "the controller/XInput path, so repeat many presses before using the recommendation."
+        ),
+    }
+
+
 def analyze_sweep(samples: list[dict[str, float | int]],
                   active_threshold: float = 30.0) -> dict:
     bins: dict[str, list[float]] = {name: [] for name in DIRECTIONS}
@@ -404,6 +491,7 @@ ANALYZERS = {
     "idle": analyze_idle,
     "hold": analyze_hold,
     "press-release": analyze_press_release,
+    "opening": analyze_opening,
     "sweep": analyze_sweep,
     "turn": analyze_turn,
 }
