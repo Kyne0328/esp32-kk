@@ -650,7 +650,7 @@ window.addEventListener("message", event => {
 // loaded, device-backed values replace the matching preview controls.
 const previewPreferenceIds = ["swing", "settle", "wander", "tempo",
   "run-min", "run-max", "walk-min", "walk-max", "radius-wander", "radius-tempo"];
-const previewStorageKey = "kbm-input-lab-preview-v1";
+const previewStorageKey = "kbm-input-lab-preview-v2";
 try {
   const saved = JSON.parse(localStorage.getItem(previewStorageKey) || "null");
   if (saved && typeof saved === "object") {
