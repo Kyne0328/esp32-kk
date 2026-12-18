@@ -151,13 +151,13 @@
               </select>
             </div>
             <p class="field-hint">Stateful dynamics preserve position and velocity across retargets and use bounded speed/acceleration. Timed arc remains available for A/B tests. Periodic held drift is disabled by default.</p>
-            <div id="arc-tuning" class="tuning-stack">
+            <div id="arc-tuning" class="tuning-stack" hidden>
               <label class="control-row" for="wasd-turn"><span><strong>Turn duration</strong><small>W → W+D, diagonal to cardinal</small></span><output id="wasd-turn-value" for="wasd-turn">90 ms</output></label>
               <input class="range motion-v2" id="wasd-turn" type="range" min="0" max="320" step="5" value="90" disabled />
               <label class="control-row" for="wasd-ease"><span><strong>Acceleration / deceleration</strong><small>0% linear · 100% smoothstep</small></span><output id="wasd-ease-value" for="wasd-ease">100%</output></label>
               <input class="range motion-v2" id="wasd-ease" type="range" min="0" max="100" step="5" value="100" disabled />
             </div>
-            <div id="spring-tuning" class="tuning-stack" hidden>
+            <div id="spring-tuning" class="tuning-stack">
               <label class="control-row" for="rotation-rate"><span><strong>Maximum turning rate</strong><small>Angular speed cap</small></span><output id="rotation-rate-value" for="rotation-rate">540°/s</output></label>
               <input class="range motion-v2" id="rotation-rate" type="range" min="90" max="1440" step="30" value="540" disabled />
               <label class="control-row" for="spring-response"><span><strong>Steering acceleration</strong><small>Response time for speed changes</small></span><output id="spring-response-value" for="spring-response">90 ms</output></label>
