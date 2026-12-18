@@ -73,7 +73,7 @@ Encrypted BLE writes are required; first-time pairing must still occur in truste
 ### Desktop configuration app
 
 The USB `s3pad` build also advertises a dedicated BLE settings service while remaining connected
-to Windows as the wired Xbox 360 controller. The companion **KBM XInput Control** app can change
+to Windows as the wired Cyclone 2 XInput profile. The companion **KBM XInput Control** app can change
 WASD timings, mouse curves, ADS, mappings and profiles live, then persist them to NVS without a
 rebuild, reflash, CP2102 connection or XInput disconnect.
 
@@ -124,8 +124,9 @@ Both transports are verified end to end. The evidence behind each claim, transpo
 
 **USB:**
 
-- **The same XInput driver binds**, matched on `USB\Vid_045E&Pid_028E` instead:
-  `Service=xusb22`, and `XInputGetState` reports the pad in slot 0.
+- **The same XInput driver binds** on the Cyclone 2 interface `USB\VID_3537&PID_1053&MI_00`:
+  `Service=xusb22`, and `XInputGetState` reports the pad in slot 0. The parent is the captured
+  two-interface composite device, with the auxiliary HID function alongside XUSB.
 - **Traffic flows both ways** — three deliberately different `XInputSetState` motor pairs
   produced three matching `rumble from host` lines in the device log.
 - **The whole chain measured from both ends at once:** `usb ifaces 4 (kbd=1 mouse=1)` and
@@ -210,7 +211,7 @@ Bluetooth list and pair again** — Windows caches the descriptor per bonded dev
 
 ### Two gamepad profiles
 
-Bluetooth only; the USB transport always presents an Xbox 360 pad. Selected in `menuconfig`
+Bluetooth only; the USB transport uses the captured Cyclone 2 wired XInput profile. Selected in `menuconfig`
 (`APP_GAMEPAD_PROFILE`):
 
 | Profile | What the PC sees |
@@ -278,21 +279,19 @@ Two ESP32-S3 boards, wired together with three wires, take USB input devices on 
 present a **wired Cyclone 2 XInput identity** on the other. No Bluetooth anywhere:
 
 ```
-keyboard 2.4 GHz dongle ─┐                                    ┌─ Xbox 360 pad (XInput) ─→ PC
+keyboard 2.4 GHz dongle ─┐                                    ┌─ Cyclone 2 XInput ─→ PC
                          ├─→ hub ─→ [S3 #1] ────UART────→ [S3 #2] ┘
 mouse 2.4 GHz dongle ────┘         USB host              USB device
 ```
 
-Windows binds `xusb22`, the same XInput driver as in the Bluetooth profile, but matched on
-`USB\Vid_045E&Pid_028E`. **There is no pairing at all**, and the pad works from the moment it is
-plugged in.
+Windows enumerates the captured `3537:1053` Cyclone 2 composite identity. Interface 0 is
+vendor-specific XUSB (class `0xFF`, subclass `0x5D`, protocol `0x01`) and binds to `xusb22`;
+interface 1 is HID and carries the Cyclone keyboard/consumer/mouse collections plus the vendor
+`0x0F/0x10/0x12` channel. **There is no pairing at all**, and the controller works from the
+moment it is plugged in.
 
-**USB XInput is not HID**, so none of the Bluetooth work carries over: it is a vendor-specific
-interface (class `0xFF`, subclass `0x5D`, protocol `0x01`) with two interrupt endpoints and no
-report descriptor at all. `xinputhid.inf`, which binds the BLE pad, contains zero `USB\` entries,
-so a USB HID device with PID `0x0B13` would get the generic driver instead. The interface
-descriptor here is byte-for-byte a real controller's, checked against a Wireshark capture by
-`scripts/check_xinput_descriptor.py` — and on the **built binary**, not on the source.
+The complete 80-byte configuration descriptor and the 214-byte auxiliary HID report descriptor
+are checked in the built image by `scripts/check_xinput_descriptor.py`.
 
 ### What it needs
 
@@ -341,12 +340,10 @@ both directions:
 | gamepad | `3537:1053` (Cyclone 2, rev `0352`) | `xusb22`, XInput slot 0 + auxiliary HID |
 | passthrough | `303A:4004` | `kbdhid` and `mouhid` on two report collections |
 
-**It has to be two identities rather than one composite device.** `xusb22` binds at *device*
-level, not per interface — the real Xbox 360 pad has four interfaces and the driver owns all of
-them, so keyboard and mouse interfaces under the same VID/PID would be swallowed by it and never
-reach Windows as input devices. The chip therefore disconnects, swaps descriptors and
-re-enumerates, which means **the pad disappears while passthrough is active**. That is the
-accepted cost; design details in `AGENTS.md` §4.39.
+The Cyclone gamepad identity is already composite. Passthrough remains a second identity because
+it exposes the physical keyboard and mouse directly instead of the Cyclone auxiliary HID protocol.
+Switching therefore disconnects and re-enumerates the USB device, so **the XInput pad disappears
+while passthrough is active**.
 
 The key is `APP_PASSTHROUGH_KEYCODE` and the feature can be turned off with
 `APP_USB_PASSTHROUGH`.
