@@ -279,15 +279,23 @@ def analyze_press_release(samples: list[dict[str, float | int]],
             else None
         )
 
-        fall90 = None
+        fall90_index = next(
+            (
+                index for index in range(hold_end, hold_start - 1, -1)
+                if float(samples[index]["radius"]) >= peak * 0.90
+            ),
+            None,
+        )
+        fall90 = (
+            int(samples[fall90_index]["time_ns"])
+            if fall90_index is not None else None
+        )
         fall10 = None
-        for index in range(hold_end + 1, next_limit + 1):
-            radius = float(samples[index]["radius"])
-            if fall90 is None and radius < peak * 0.90:
-                fall90 = int(samples[max(hold_end, index - 1)]["time_ns"])
-            if fall90 is not None and radius < peak * 0.10:
-                fall10 = int(samples[index]["time_ns"])
-                break
+        if fall90_index is not None:
+            for index in range(fall90_index + 1, next_limit + 1):
+                if float(samples[index]["radius"]) < peak * 0.10:
+                    fall10 = int(samples[index]["time_ns"])
+                    break
         release_ms = (
             (fall10 - fall90) / 1_000_000.0
             if fall90 is not None and fall10 is not None and fall10 >= fall90
@@ -295,6 +303,7 @@ def analyze_press_release(samples: list[dict[str, float | int]],
         )
 
         hold_end_time = int(samples[hold_end]["time_ns"])
+        release_reference_time = fall90 if fall90 is not None else hold_end_time
         direction_window = [
             sample
             for sample in samples[hold_start:hold_end + 1]
@@ -314,7 +323,7 @@ def analyze_press_release(samples: list[dict[str, float | int]],
             projection = []
             for index in range(hold_end + 1, next_limit + 1):
                 elapsed_ms = (
-                    int(samples[index]["time_ns"]) - hold_end_time
+                    int(samples[index]["time_ns"]) - release_reference_time
                 ) / 1_000_000.0
                 if elapsed_ms > 150.0:
                     break
