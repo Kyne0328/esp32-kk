@@ -3,21 +3,21 @@
 The mapper is shared by the BLE and USB transports. Input shaping is based on elapsed time,
 so a profile is intended to feel approximately the same at 100 Hz and 1 kHz.
 
-With WASD smoothing enabled, the left stick follows a two-dimensional rotation when
-switching between nonzero directions. The measured radial model treats normal
-movement and walking differently: normal movement accelerates to the configured
-outer radius, while Left Alt uses a configurable walk baseline with small held
-radial drift. Releasing the final key ramps the magnitude back to exact zero.
-Direct reversals travel through the center, without an arbitrary spin. Raw mode
-remains instantaneous and uses the same walk baseline as a fixed magnitude.
+With WASD smoothing enabled, FPS and Precision use a stateful stick dynamics model.
+The mapper preserves position, radial velocity and angular velocity across direction
+changes instead of restarting a fixed easing curve. Normal movement accelerates to
+the configured outer radius, while Left Alt uses a configurable walk baseline.
+Direct reversals decelerate through the exact center before accelerating in the
+opposite direction. Raw mode remains instantaneous and uses the same walk baseline
+as a fixed magnitude.
 
 ## Default profiles
 
 | Profile | WASD | Mouse EMA | Curve | ADS |
 |---|---|---:|---:|---:|
 | Raw | instant | 0 ms | linear | 100% |
-| FPS | smoothstep, 110 ms attack / 10 ms release | 50 ms | 30% | 65% |
-| Precision | smoothstep, 115 ms attack / 10 ms release | 80 ms | 55% | 55% |
+| FPS | stateful dynamics | 50 ms | 30% | 65% |
+| Precision | stateful dynamics | 80 ms | 55% | 55% |
 
 The compiled FPS values come from menuconfig. Precision is deliberately derived as a slightly
 softer variant. Ctrl+Alt+P cycles profiles; only the selected profile index is stored in NVS.
@@ -25,68 +25,105 @@ Rebuilding with changed menuconfig values therefore takes effect on the next boo
 
 ## WASD
 
-The target vector is calculated first. Opposite keys cancel. Diagonals are normalized to the
-same circular magnitude as cardinal movement. If smoothing is enabled, the two-dimensional
-stick vector follows a radius-preserving arc when moving between nonzero directions, while
-magnitude ramps apply on press and release. Timing uses smoothstep:
+The keyboard source still supplies only eight nonzero directional intents: four cardinals and
+four diagonals. The production mapper does not invent additional held directions. Instead, the
+stateful dynamics engine makes the path between intents continuous.
 
-    f(t) = 3t^2 - 2t^3
+For FPS and Precision, the state contains:
 
-The measured FPS defaults are:
+- current heading;
+- angular velocity;
+- current radius;
+- radial velocity;
+- reversal state.
 
-- attack: 110 ms
-- release: 10 ms (kept configurable; release captures were not stable enough to replace it)
-- normal held radius: 100%
-- Left Alt walk baseline: 45%
-- walk lower/upper safety clamps: 20–80%
-- walk held-radius drift: ±2.00 percentage points
-- held radius goal pace: 650 ms
-- opening variation maximum: 6.50°
-- opening settling: 200 ms
-- turn-radius pull-in: 0%
+Each mapper step computes a bounded speed that can still brake to the target under the configured
+acceleration limit. Velocity then changes by at most that acceleration times elapsed time.
+Consequently a W -> W+D retarget preserves the motion already in progress rather than beginning
+a new precomputed curve.
 
-A direction change in the middle of a transition starts from the current value rather than
-restarting at zero. Normal movement no longer samples a random 60–100% radius; repeated
-full-run controller captures stayed at the outer edge. Walking no longer samples a wide
-per-move range either: `walk_percent` is the user-selected baseline and the radial drift
-layer makes only small smooth corrections around it. Diagonal vectors are scaled radially,
-so a 45% W+D walk target still has an overall magnitude of 45%, not 45% on each axis.
+Default stateful tuning is:
 
-The 110 ms attack, 6.50° opening cap, 200 ms settling, saturated normal radius, zero turn
-pull-in, and approximately ±2% walk held drift are measurement-driven defaults. Release
-timing and spring rebound remain intentionally unmodeled because repeated sessions differed
-too much to justify treating them as fixed controller constants.
+- maximum turning rate: 540 deg/s;
+- steering response: 90 ms;
+- maximum radial speed: 12 full-stick units/s;
+- normal held radius: 100%;
+- Left Alt walk baseline: 45%;
+- walk lower/upper safety clamps: 20-80%;
+- opening angular variation maximum: 6.50 degrees;
+- opening settling: 200 ms;
+- turn-radius pull-in: 0%;
+- periodic held angular drift: **0** by default;
+- periodic held walk-radius drift: **0** by default.
 
-Opening angular variation now starts at the sampled per-move offset and decays toward zero;
-the response filter keeps the actual stick path continuous. Releasing the final movement key
-preserves the current angular offset while it decays, instead of snapping the heading back to
-the exact cardinal/diagonal before the radius reaches center.
+The older timed-arc model remains available for A/B testing and compatibility. Its attack,
+release, turn-duration and easing controls still work, but it is no longer the default model.
+`APP_WASD_ATTACK_MS` is therefore a timed-arc fallback setting rather than the production
+stateful response time.
 
-`APP_WASD_TURN_PULL_IN_PERCENT` adds deterministic radius loss during non-reversal turns.
-Its factory default remains **0** because repeated turn captures showed no measurable pull-in. `scripts/analyze_stick_physics.py --scenario turn` reports a suggested
-setting when repeated measurements show a consistent inward radius change.
+Opening variation remains a bounded per-direction offset that decays toward the requested
+heading. Timer-driven held angular/radial variation remains available as an explicit experiment,
+but the production defaults do not create movement merely because a timer expired.
+
+Normal movement no longer samples a random 60-100% radius; repeated full-run controller captures
+stayed at the outer edge. Walking uses `walk_percent` as an explicit translation feature rather
+than guessing a new thumb pressure on every key press. Diagonal targets remain circularly
+normalized, so a 45% W+D walk target has 45% total radius, not 45% on each axis.
+
+Release and direct reversal are state transitions rather than special random behaviors. Releasing
+all movement keys decelerates to exact zero. An approximately opposite intent such as W -> S
+travels through the exact center rather than orbiting around the rim.
+
+The main statistical limitation remains the source itself: sustained keyboard input has only
+eight directional intents. Stateful dynamics improve trajectory continuity and diversity, but
+they do not pretend that four digital keys contain arbitrary analog thumb position.
+
 
 ## Mouse/right stick
 
-The processing order is:
+The smoothed mouse path is now:
 
     accumulated HID deltas
-      -> elapsed-time EMA (measured microseconds; not idealized task ticks)
+      -> elapsed-time EMA
       -> sensitivity scaling
       -> circular clamp
       -> radial response curve
       -> ADS multiplier
+      -> desired right-stick target
+      -> bounded position/velocity dynamics
       -> right stick
 
-APP_MOUSE_SCALE_DIV remains the main sensitivity control. The new FPS profile parameters are:
+The right-stick follower keeps its own X/Y position and velocity. It limits both tracking speed
+and acceleration, uses stopping-distance braking near a target, preserves tangential velocity
+when constrained by the unit circle, and deterministically recenters to exact zero when mouse
+input stops. No random or periodic aim movement is introduced.
 
-- APP_MOUSE_SMOOTHING_MS
-- APP_MOUSE_CURVE_STRENGTH
-- APP_MOUSE_ADS_PERCENT
-- APP_MOUSE_ADS_BLEND_MS
+The Raw profile keeps the old immediate mapping path by using zero mouse smoothing; the stateful
+right-stick follower is bypassed and kept synchronized so switching profiles does not cause a
+jump.
+
+The global menuconfig controls are:
+
+- `APP_MOUSE_STICK_DYNAMICS`
+- `APP_MOUSE_STICK_MAX_SPEED_X100` (default 20 full-stick units/s)
+- `APP_MOUSE_STICK_ACCEL_X100` (default 400 full-stick units/s^2)
+- `APP_MOUSE_STICK_RECENTER_SPEED_X100` (default 24 full-stick units/s)
+- `APP_MOUSE_STICK_RECENTER_ACCEL_X100` (default 480 full-stick units/s^2)
+
+Existing profile controls still define the desired aim target:
+
+- `APP_MOUSE_SMOOTHING_MS`
+- `APP_MOUSE_CURVE_STRENGTH`
+- `APP_MOUSE_ADS_PERCENT`
+- `APP_MOUSE_ADS_BLEND_MS`
 
 Curve strength 0 is linear. 100 is a quadratic soft-center response. Intermediate values blend
-the two radially, so diagonal direction is preserved.
+the two radially while preserving direction.
+
+These dynamics improve continuity; they are not calibrated to copy a particular controller
+fingerprint. Gameplay capture should be used to tune camera-response quality and to verify that
+speed/acceleration distributions stay inside a reasonable controller envelope.
+
 
 ## Analog trigger response
 
@@ -135,8 +172,9 @@ Enable CONFIG_APP_DEBUG_INPUT_TELEMETRY=y.
 The mapper then emits one CAL line every 100 ms containing raw mouse deltas, EMA values, final
 left/right stick positions, ADS percentage, saturation state, active profile, current angular
 variation, sampled opening offset, held angular goal, current/base radius, held radial goal,
-and active turn pull-in. These extra fields make it possible to explain a left-stick trace
-without inferring internal state from the final X/Y values alone.
+active turn pull-in, desired right-stick target, and current right-stick X/Y velocity. These
+extra fields make it possible to explain a trace without inferring internal state from the
+final output coordinates alone.
 
 Live monitor output can be summarized with:
 
@@ -154,6 +192,15 @@ Useful interpretation:
 - fast turns feel delayed: reduce EMA before changing sensitivity.
 
 Disable telemetry for normal play.
+
+For longer gameplay captures, use:
+
+    py scripts/analyze_gameplay_statistics.py controller.csv bridge.csv --output gameplay-stats.json
+
+The report calculates center/outer dwell, radius distributions, 8-spoke/cardinal concentration,
+radial/angular velocity, vector acceleration/jerk, reversal rates, transition entropy,
+autocorrelation, and pairwise distribution distances. Treat multiple genuine-controller sessions
+as an envelope; a single distance value is not proof of input type or hardware identity.
 
 ## USB HID compatibility
 
