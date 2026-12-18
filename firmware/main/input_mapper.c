@@ -51,6 +51,8 @@
 #include "gamepad_axis.h"
 #include "input_curve.h"
 #include "input_spring.h"
+#include "input_variation.h"
+#include "esp_random.h"
 #include "sdkconfig.h"
 
 static const char *TAG = "mapper";
@@ -190,8 +192,8 @@ static uint8_t dpad_from_keys(const hid_input_state_t *st)
 
 static void set_wasd_axes(const hid_input_state_t *in, const bridge_profile_t *profile,
                           int64_t now_us, input_vector_transition_t *stick,
-                          input_spring_stick_t *spring, uint8_t *model,
-                          int16_t *previous_x, int16_t *previous_y,
+                          input_spring_stick_t *spring, input_stick_variation_t *variation,
+                          uint8_t *model, int16_t *previous_x, int16_t *previous_y,
                           int16_t *out_x, int16_t *out_y)
 {
     const bool walk = (in->modifiers & MOD_LALT) != 0;
@@ -226,6 +228,13 @@ static void set_wasd_axes(const hid_input_state_t *in, const bridge_profile_t *p
         input_vector_transition_set_target(stick, target_x, target_y, now_us, duration_ms);
         input_vector_transition_step(stick, now_us, &x, &y);
     }
+    input_stick_variation_apply(variation, profile->wasd_smoothing,
+                                target_x, target_y,
+                                profile->wasd_opening_variation_x100,
+                                profile->wasd_settle_ms,
+                                profile->wasd_held_drift_x100,
+                                profile->wasd_variation_pace_ms,
+                                now_us, AXIS_MAX, &x, &y);
     *out_x = clamp_axis(x);
     *out_y = clamp_axis(y);
     *previous_x = *out_x;
@@ -261,11 +270,14 @@ static void mapper_task(void *arg)
 
     input_vector_transition_t left_stick;
     input_spring_stick_t spring_stick = {0};
+    input_stick_variation_t stick_variation;
     uint8_t steering_model = 0;
     int16_t previous_lx = 0, previous_ly = 0;
     input_transition_t ads, trigger_l, trigger_r;
     input_vector_transition_init(&left_stick, 0, 0);
-    input_spring_stick_init(&spring_stick, 0, 0, esp_timer_get_time(), AXIS_MAX);
+    const int64_t initial_now = esp_timer_get_time();
+    input_spring_stick_init(&spring_stick, 0, 0, initial_now, AXIS_MAX);
+    input_stick_variation_init(&stick_variation, esp_random(), initial_now);
     input_transition_init(&ads, 100);
     input_transition_init(&trigger_l, 0);
     input_transition_init(&trigger_r, 0);
@@ -296,6 +308,7 @@ static void mapper_task(void *arg)
             input_transition_init(&trigger_r, 0);
             input_vector_transition_init(&left_stick, 0, 0);
             input_spring_stick_init(&spring_stick, 0, 0, now, AXIS_MAX);
+            input_stick_variation_init(&stick_variation, esp_random(), now);
             steering_model = 0;
             previous_lx = previous_ly = 0;
 #if CONFIG_APP_BLE_CONFIG
@@ -324,7 +337,7 @@ static void mapper_task(void *arg)
         }
 
         gamepad_state_t out = {0};
-        set_wasd_axes(&in, &profile, now, &left_stick, &spring_stick,
+        set_wasd_axes(&in, &profile, now, &left_stick, &spring_stick, &stick_variation,
                       &steering_model, &previous_lx, &previous_ly, &out.lx, &out.ly);
 
         bool saturated = false;

@@ -148,7 +148,7 @@ document.querySelectorAll('.binding').forEach(button=>{
  button.addEventListener('contextmenu',event=>event.preventDefault());
 });
 
-// Synthetic variation belongs only to the visualization, not the nominal motion model.
+// Variation is layered after the nominal motion model, matching firmware semantics.
 let rng=0x7bdfbf91;
 let variation={angle:0,goal:0,lastUpdate:performance.now(),nextGoalAt:0,
   moveAt:0,moveOffset:0,moveNumber:0};
@@ -464,8 +464,13 @@ const supportedTuning = {
   ease: "wasd_ease_percent",
   "rotation-rate": "wasd_rotation_dps",
   "spring-response": "wasd_spring_response_ms",
-  "radial-speed": "wasd_radial_speed_x100"
+  "radial-speed": "wasd_radial_speed_x100",
+  swing: "wasd_opening_variation_x100",
+  settle: "wasd_settle_ms",
+  wander: "wasd_held_drift_x100",
+  tempo: "wasd_variation_pace_ms"
 };
+const hundredScaleControls=new Set(["radial-speed","swing","wander"]);
 window.addEventListener("message", event => {
   if (event.source !== window.parent || event.origin !== window.location.origin) return;
   const message = event.data;
@@ -475,7 +480,7 @@ window.addEventListener("message", event => {
     for (const [id, key] of Object.entries(supportedTuning)) {
       const control = $(id);
       if (!control || !Number.isFinite(Number(p[key]))) continue;
-      const requested = Number(p[key]) / (id === "radial-speed" ? 100 : 1);
+      const requested = Number(p[key]) / (hundredScaleControls.has(id) ? 100 : 1);
       control.value = Math.max(Number(control.min), Math.min(Number(control.max), requested));
       control.dispatchEvent(new Event("input", { bubbles: true }));
     }
@@ -484,7 +489,7 @@ window.addEventListener("message", event => {
   } else if (message.type === "lab-export") {
     const tuning = {};
     for (const [id, key] of Object.entries(supportedTuning)) {
-      tuning[key] = Number($(id).value) * (id === "radial-speed" ? 100 : 1);
+      tuning[key] = Number($(id).value) * (hundredScaleControls.has(id) ? 100 : 1);
     }
     tuning.wasd_model = model === "physics" ? 1 : 0;
     window.parent.postMessage({ type: "lab-compatible-tuning", tuning },

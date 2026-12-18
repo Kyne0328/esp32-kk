@@ -101,6 +101,12 @@
           wasd_rotation_dps: "rotation-rate",
           wasd_spring_response_ms: "spring-response",
           wasd_radial_speed_x100: "radial-speed"
+        } : {}),
+        ...(state.info?.protocol_version >= 3 ? {
+          wasd_opening_variation_x100: "opening-variation",
+          wasd_settle_ms: "variation-settle",
+          wasd_held_drift_x100: "held-drift",
+          wasd_variation_pace_ms: "variation-pace"
         } : {})
       };
       for (const [field, id] of Object.entries(fields)) {
@@ -116,7 +122,7 @@
       updateModelUi();
       updateValueLabels();
       queueLiveWrite();
-      showToast("Supported tuning is applying to the bridge. Preview-only variation was not exported.");
+      showToast("Supported tuning, including motion variation when available, is applying to the bridge.");
     });
   }
 
@@ -155,6 +161,13 @@
     $("motion-support").textContent = motionSupported
       ? "Device-backed · saved with profile"
       : "Requires firmware / BLE config v2";
+    const variationSupported = state.connected && state.info?.protocol_version >= 3;
+    document.querySelectorAll(".variation-v3").forEach(control => {
+      control.disabled = !variationSupported;
+    });
+    $("variation-support").textContent = variationSupported
+      ? "Device-backed · saved with profile"
+      : "Requires firmware / BLE config v3";
   }
 
   function updateInfoUi() {
@@ -275,6 +288,10 @@
     $("rotation-rate").value = p.wasd_rotation_dps ?? 540;
     $("spring-response").value = p.wasd_spring_response_ms ?? 90;
     $("radial-speed").value = p.wasd_radial_speed_x100 ?? 600;
+    $("opening-variation").value = p.wasd_opening_variation_x100 ?? 900;
+    $("variation-settle").value = p.wasd_settle_ms ?? 900;
+    $("held-drift").value = p.wasd_held_drift_x100 ?? 80;
+    $("variation-pace").value = p.wasd_variation_pace_ms ?? 750;
     $("mouse-scale").value = p.mouse_scale_div;
     $("mouse-smoothing").value = p.mouse_smoothing_ms;
     $("curve-strength").value = p.mouse_curve_strength;
@@ -310,6 +327,10 @@
     setOutput("rotation-rate-value", `${$("rotation-rate").value}°/s`);
     setOutput("spring-response-value", `${$("spring-response").value} ms`);
     setOutput("radial-speed-value", `${(Number($("radial-speed").value) / 100).toFixed(1)}×/s`);
+    setOutput("opening-variation-value", `${(Number($("opening-variation").value) / 100).toFixed(2)}°`);
+    setOutput("variation-settle-value", `${$("variation-settle").value} ms`);
+    setOutput("held-drift-value", `${(Number($("held-drift").value) / 100).toFixed(2)}°`);
+    setOutput("variation-pace-value", `${$("variation-pace").value} ms`);
     setOutput("mouse-scale-value", $("mouse-scale").value);
     setOutput("mouse-smoothing-value", `${$("mouse-smoothing").value} ms`);
     setOutput("ads-percent-value", `${$("ads-percent").value}%`);
@@ -334,6 +355,10 @@
       wasd_rotation_dps: Number($("rotation-rate").value),
       wasd_spring_response_ms: Number($("spring-response").value),
       wasd_radial_speed_x100: Number($("radial-speed").value),
+      wasd_opening_variation_x100: Number($("opening-variation").value),
+      wasd_settle_ms: Number($("variation-settle").value),
+      wasd_held_drift_x100: Number($("held-drift").value),
+      wasd_variation_pace_ms: Number($("variation-pace").value),
       mouse_scale_div: Number($("mouse-scale").value),
       mouse_smoothing_ms: Number($("mouse-smoothing").value),
       mouse_curve_strength: Number($("curve-strength").value),
@@ -624,7 +649,11 @@
       ["wasd-ease", "wasd_ease_percent"],
       ["rotation-rate", "wasd_rotation_dps"],
       ["spring-response", "wasd_spring_response_ms"],
-      ["radial-speed", "wasd_radial_speed_x100"]
+      ["radial-speed", "wasd_radial_speed_x100"],
+      ["opening-variation", "wasd_opening_variation_x100"],
+      ["variation-settle", "wasd_settle_ms"],
+      ["held-drift", "wasd_held_drift_x100"],
+      ["variation-pace", "wasd_variation_pace_ms"]
     ]) bindRange(id, field);
     $("wasd-model").addEventListener("change", () => {
       if (!state.profile) return;

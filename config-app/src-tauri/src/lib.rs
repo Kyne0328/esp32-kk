@@ -24,6 +24,7 @@ const BINDINGS_UUID: Uuid = Uuid::from_u128(0xf3641403_00b0_4240_ba50_05ca45bf8a
 const CONTROL_UUID: Uuid = Uuid::from_u128(0xf3641404_00b0_4240_ba50_05ca45bf8abc);
 const TELEMETRY_UUID: Uuid = Uuid::from_u128(0xf3641405_00b0_4240_ba50_05ca45bf8abc);
 const MOTION_UUID: Uuid = Uuid::from_u128(0xf3641406_00b0_4240_ba50_05ca45bf8abc);
+const VARIATION_UUID: Uuid = Uuid::from_u128(0xf3641407_00b0_4240_ba50_05ca45bf8abc);
 
 const CTRL_SELECT_EDIT: u8 = 0x01;
 const CTRL_ACTIVATE: u8 = 0x02;
@@ -38,6 +39,7 @@ struct BleConnection {
     settings: Characteristic,
     bindings: Characteristic,
     motion: Option<Characteristic>,
+    variation: Option<Characteristic>,
     control: Characteristic,
     telemetry: Characteristic,
 }
@@ -94,6 +96,10 @@ struct ProfileConfig {
     wasd_rotation_dps: u16,
     wasd_spring_response_ms: u16,
     wasd_radial_speed_x100: u16,
+    wasd_opening_variation_x100: u16,
+    wasd_settle_ms: u16,
+    wasd_held_drift_x100: u16,
+    wasd_variation_pace_ms: u16,
     mouse_scale_div: u16,
     mouse_smoothing_ms: u16,
     mouse_curve_strength: u8,
@@ -164,6 +170,7 @@ fn decode_profile(
     settings: &[u8],
     bindings: &[u8],
     motion: Option<&[u8]>,
+    variation: Option<&[u8]>,
 ) -> Result<ProfileConfig, String> {
     if settings.len() != 20 {
         return Err(format!(
@@ -187,6 +194,11 @@ fn decode_profile(
             );
         }
     }
+    if let Some(data) = variation {
+        if data.len() != 9 || data[0] != settings[0] {
+            return Err("motion variation data has an invalid length or profile index".to_string());
+        }
+    }
 
     Ok(ProfileConfig {
         index: settings[0],
@@ -202,6 +214,10 @@ fn decode_profile(
         wasd_rotation_dps: motion.map_or(540, |m| u16::from_le_bytes([m[5], m[6]])),
         wasd_spring_response_ms: motion.map_or(90, |m| u16::from_le_bytes([m[7], m[8]])),
         wasd_radial_speed_x100: motion.map_or(600, |m| u16::from_le_bytes([m[9], m[10]])),
+        wasd_opening_variation_x100: variation.map_or(900, |v| u16::from_le_bytes([v[1], v[2]])),
+        wasd_settle_ms: variation.map_or(900, |v| u16::from_le_bytes([v[3], v[4]])),
+        wasd_held_drift_x100: variation.map_or(80, |v| u16::from_le_bytes([v[5], v[6]])),
+        wasd_variation_pace_ms: variation.map_or(750, |v| u16::from_le_bytes([v[7], v[8]])),
         mouse_scale_div: get_u16(settings, 7)?,
         mouse_smoothing_ms: get_u16(settings, 9)?,
         mouse_curve_strength: settings[11],
@@ -247,6 +263,17 @@ fn encode_motion(profile: &ProfileConfig) -> Result<[u8; 11], String> {
     Ok(data)
 }
 
+fn encode_variation(profile: &ProfileConfig) -> Result<[u8; 9], String> {
+    validate_profile(profile)?;
+    let mut data = [0u8; 9];
+    data[0] = profile.index;
+    put_u16(&mut data, 1, profile.wasd_opening_variation_x100);
+    put_u16(&mut data, 3, profile.wasd_settle_ms);
+    put_u16(&mut data, 5, profile.wasd_held_drift_x100);
+    put_u16(&mut data, 7, profile.wasd_variation_pace_ms);
+    Ok(data)
+}
+
 fn encode_bindings(profile: &ProfileConfig) -> Result<[u8; 15], String> {
     validate_profile(profile)?;
     let mut data = [0u8; 15];
@@ -265,6 +292,10 @@ fn validate_profile(profile: &ProfileConfig) -> Result<(), String> {
         || !(90..=1440).contains(&profile.wasd_rotation_dps)
         || !(15..=240).contains(&profile.wasd_spring_response_ms)
         || !(100..=1200).contains(&profile.wasd_radial_speed_x100)
+        || profile.wasd_opening_variation_x100 > 1600
+        || !(200..=2000).contains(&profile.wasd_settle_ms)
+        || profile.wasd_held_drift_x100 > 250
+        || !(200..=1500).contains(&profile.wasd_variation_pace_ms)
         || !(1..=100).contains(&profile.walk_percent)
         || !(1..=512).contains(&profile.mouse_scale_div)
         || profile.mouse_smoothing_ms > 500
@@ -462,6 +493,10 @@ async fn connect_bridge(
             .characteristics()
             .into_iter()
             .find(|ch| ch.uuid == MOTION_UUID),
+        variation: peripheral
+            .characteristics()
+            .into_iter()
+            .find(|ch| ch.uuid == VARIATION_UUID),
         control: find_characteristic(&peripheral, CONTROL_UUID, "control")?,
         telemetry: find_characteristic(&peripheral, TELEMETRY_UUID, "telemetry")?,
         peripheral: peripheral.clone(),
@@ -569,7 +604,23 @@ async fn read_profile(index: u8, state: State<'_, AppState>) -> Result<ProfileCo
     } else {
         None
     };
-    decode_profile(&settings, &bindings, motion.as_deref())
+    let variation = if let Some(ch) = &connection.variation {
+        Some(
+            connection
+                .peripheral
+                .read(ch)
+                .await
+                .map_err(|err| format!("cannot read motion variation settings: {err}"))?,
+        )
+    } else {
+        None
+    };
+    decode_profile(
+        &settings,
+        &bindings,
+        motion.as_deref(),
+        variation.as_deref(),
+    )
 }
 
 #[tauri::command]
@@ -577,6 +628,7 @@ async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Re
     let settings = encode_settings(&profile)?;
     let bindings = encode_bindings(&profile)?;
     let motion = encode_motion(&profile)?;
+    let variation = encode_variation(&profile)?;
     let guard = state.connection.lock().await;
     let connection = guard
         .as_ref()
@@ -606,11 +658,25 @@ async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Re
     } else {
         None
     };
+    let previous_variation = if let Some(ch) = &connection.variation {
+        Some(
+            connection
+                .peripheral
+                .read(ch)
+                .await
+                .map_err(|err| format!("cannot snapshot variation values: {err}"))?,
+        )
+    } else {
+        None
+    };
     if previous_settings.len() != settings.len()
         || previous_bindings.len() != bindings.len()
         || previous_motion
             .as_ref()
             .is_some_and(|data| data.len() != motion.len())
+        || previous_variation
+            .as_ref()
+            .is_some_and(|data| data.len() != variation.len())
     {
         return Err("bridge profile schema differs from desktop app".to_string());
     }
@@ -633,6 +699,13 @@ async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Re
                 .await
                 .map_err(|err| format!("cannot update steering values: {err}"))?;
         }
+        if let Some(ch) = &connection.variation {
+            connection
+                .peripheral
+                .write(ch, &variation, WriteType::WithResponse)
+                .await
+                .map_err(|err| format!("cannot update variation values: {err}"))?;
+        }
         let stored_settings = connection
             .peripheral
             .read(&connection.settings)
@@ -654,11 +727,25 @@ async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Re
         } else {
             None
         };
+        let stored_variation = if let Some(ch) = &connection.variation {
+            Some(
+                connection
+                    .peripheral
+                    .read(ch)
+                    .await
+                    .map_err(|err| format!("cannot verify variation values: {err}"))?,
+            )
+        } else {
+            None
+        };
         if stored_settings != settings
             || stored_bindings != bindings
             || stored_motion
                 .as_deref()
                 .is_some_and(|data| data != motion.as_slice())
+            || stored_variation
+                .as_deref()
+                .is_some_and(|data| data != variation.as_slice())
         {
             return Err("bridge returned different values after profile update".to_string());
         }
@@ -694,7 +781,20 @@ async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Re
         } else {
             Ok(())
         };
-        if restore_settings.is_err() || restore_bindings.is_err() || restore_motion.is_err() {
+        let restore_variation =
+            if let (Some(ch), Some(data)) = (&connection.variation, &previous_variation) {
+                connection
+                    .peripheral
+                    .write(ch, data, WriteType::WithResponse)
+                    .await
+            } else {
+                Ok(())
+            };
+        if restore_settings.is_err()
+            || restore_bindings.is_err()
+            || restore_motion.is_err()
+            || restore_variation.is_err()
+        {
             return Err(format!(
                 "{reason}; rollback failed, reconnect and verify the profile"
             ));
