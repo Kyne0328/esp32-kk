@@ -1,619 +1,420 @@
-# esp32-kbm-xinput-bridge
+# ESP32 KBM → Cyclone 2 XInput Bridge
 
-**Your keyboard and mouse become an Xbox controller that Windows exposes through XInput.**
-Two transports, both verified on hardware: over **Bluetooth LE** on a single ESP32, with no wiring
-at all, or over **USB** as a USB Host → USB Device bridge on two ESP32-S3 boards, running every hop
-at 1 ms with no pairing anywhere.
+A production-oriented ESP32 bridge that converts **keyboard and mouse input into a wired XInput controller**, using a measured **GameSir Cyclone 2 USB profile** and a configurable analog-motion engine instead of fixed WASD stick coordinates.
 
-| | [Bluetooth LE](#bluetooth-le) | [USB](#usb) |
-|---|---|---|
-| architecture | 2× BLE central + 1× BLE peripheral, one chip | USB host → UART → USB device, two chips |
-| chips | **one** ESP32 | **two** ESP32-S3 |
-| input devices | BLE keyboard and mouse | USB HID keyboard/mouse interfaces, including standard boot devices and descriptor-parsed report-mode devices |
-| what the PC sees | wireless **Xbox Series X** pad | wired **GameSir Cyclone 2** XInput identity |
-| pairing | keyboard, mouse and pad each pair once | **none at all** |
-| works before Windows boots | no | **yes**, including firmware setup screens |
-| pad update rate | 133 Hz | **1 kHz** (997 Hz measured) |
-| latency added by the bridge | ≤ 15 ms | **≤ 2 ms** |
-| extra hardware | none, one USB-C cable | powered hub, USB-UART adapter, three wires |
+The USB build uses two ESP32-S3 boards: one reads the keyboard/mouse as a USB host, the other presents the controller to Windows. A separate BLE configuration link lets the Windows app tune profiles live without disconnecting the USB controller.
 
-**Measured on hardware, not claimed:**
+> The project is built for controller-input research, compatibility work, and first-party anti-cheat evaluation. Device identity, transport behavior, and input behavior are kept as separate layers so they can be measured independently.
 
-- **Played in Apex Legends**, and Rocket League and Steam's controller test see the pad as an
-  ordinary XInput controller. Windows loads *its own* Xbox driver in both transports and sends
-  rumble back to us — which only that driver does.
-- **1 kHz end to end over USB.** The dongle is polled every 1 ms, the UART link needs 119 µs per
-  frame, and the pad's IN endpoint is polled every 1 ms; **997 Hz** measured through
-  `XInputGetState` with an instrument that removes the hand from the measurement. Added latency
-  is one task period plus one poll, so **≤ 2 ms**.
-- **Zero pairing on USB**, and the pad works before Windows boots — it is a plain wired
-  controller as far as the machine is concerned.
+## Configuration app
 
-The **66 Hz / 133 Hz** figures further down are the **Bluetooth** transport's, where the interval
-is negotiated over the air and the controller refuses to go below 15 ms as central
-([why](#known-limitations)). USB is not bound by any of that.
+The repository includes **KBM XInput Control**, a Tauri-based Windows application for live tuning and telemetry. The captures below use the current app design and the measured/default profile values used by the firmware.
 
-Keystrokes and mouse motion are mapped onto sticks, triggers, a D-pad and buttons, so from the
-PC's point of view there is a single game controller. The mapping, the mouse curve and every input
-quirk are shared by both transports; only the two ends are swapped at compile time.
+### Movement
 
-### New input engine in this repository
+![KBM XInput Control — Movement](docs/images/config-app-movement.svg)
 
-This repository starts from the verified bridge above and adds a tunable input engine without
-changing the USB/BLE transport architecture:
+### Aim
 
-- **WASD analog shaping:** the default FPS profile uses a time-based smoothstep transition with
-  a measured **110 ms attack** and configurable release, circular diagonal normalization, clean
-  zero at release, continuous mid-transition retargeting, **100% normal held radius**, and a
-  configurable Left-Alt walk baseline with small held radial drift.
-- **Mouse shaping:** configurable EMA duration, radial soft-center response curve, circular
-  clamping, and smoothly blended right-mouse-button ADS sensitivity.
-- **Mappings:** Mouse 1-5 and the existing keyboard controls can be assigned to gamepad buttons
-  through menuconfig; wheel up/down can generate safe, timed button pulses.
-- **Profiles:** Raw, FPS, and Precision profiles are available; Ctrl+Alt+P cycles them and the
-  selected slot is persisted in NVS.
-- **USB HID compatibility:** boot-protocol devices keep the simple proven decoder; report-mode
-  keyboard/mouse interfaces can also be decoded from their HID report descriptor. Complex
-  vendor-specific features remain device-dependent.
-- **Reliability:** diagnostics no longer consume input deltas, USB send failures are retried,
-  multiple HID interfaces are aggregated, and the inter-chip UART link periodically refreshes
-  absolute held state and tracks sequence gaps.
-- **Verification:** host-side input-math/HID-parser tests and a six-variant GitHub Actions build
-  matrix protect the C3/S3/C6/H2 BLE builds plus S3 USB input and pad roles.
+![KBM XInput Control — Aim](docs/images/config-app-aim.svg)
 
-See [docs/INPUT-PROFILES.md](docs/INPUT-PROFILES.md) for tuning and calibration,
-[docs/CONTROLLER-VALIDATION.md](docs/CONTROLLER-VALIDATION.md) for comparative real-controller
-tests and USB/BLE recovery checks, and
-[docs/CONTROLLER-PHYSICS-CAPTURE.md](docs/CONTROLLER-PHYSICS-CAPTURE.md) for the repeatable
-Cyclone 2 stick-physics capture workflow. The shared mapper uses full 16-bit internal stick
-coordinates; the legacy generic BLE pad still emits its original 8-bit report. The
-Windows configuration app verifies profile writes and attempts rollback on failure.
-Encrypted BLE writes are required; first-time pairing must still occur in trusted surroundings.
+### Diagnostics
 
-### Desktop configuration app
+![KBM XInput Control — Diagnostics](docs/images/config-app-diagnostics.svg)
 
-The USB `s3pad` build also advertises a dedicated BLE settings service while remaining connected
-to Windows as the wired Cyclone 2 XInput profile. The companion **KBM XInput Control** app can change
-WASD timings, mouse curves, ADS, mappings and profiles live, then persist them to NVS without a
-rebuild, reflash, CP2102 connection or XInput disconnect.
+The app can edit WASD response, motion variation, walk/run behavior, mouse response, ADS, mappings and profiles over BLE. USB XInput stays connected while settings are changed. Slider changes apply live; **Save to device** persists profiles to NVS.
 
-- App source and Windows build instructions: [config-app/README.md](config-app/README.md)
-- BLE wire protocol: [docs/BLE-CONFIG.md](docs/BLE-CONFIG.md)
-
-`Ctrl+Alt+G` still switches the USB identity into keyboard/mouse passthrough when that is wanted;
-normal tuning through the BLE app does **not** switch USB identity.
-
-*Polish version of this document: [`README.pl.md`](README.pl.md). Engineering notes, findings
-and traps, with the evidence behind every decision: [`AGENTS.md`](AGENTS.md).*
-
-## Contents
-
-- [Status](#status)
-- [Bluetooth LE](#bluetooth-le) — one chip, three links
-  - [Hardware and supported chips](#hardware-and-supported-chips)
-  - [Pairing](#pairing)
-  - [Two gamepad profiles](#two-gamepad-profiles)
-  - [Optional: split across two chips](#optional-split-across-two-chips)
-- [USB](#usb) — two chips, no pairing
-  - [What it needs](#what-it-needs)
-  - [Wiring and flashing](#wiring-and-flashing)
-  - [Passthrough on a hotkey](#passthrough-on-a-hotkey)
-- [Input mapping](#input-mapping) — shared by both transports
-- [Report rates](#report-rates) — every measured number, in one place
-- [Requirements and build](#requirements-and-build)
-- [Known limitations](#known-limitations)
-- [Diagnostics](#diagnostics)
-- [Licence and attribution](#licence-and-attribution)
-
-## Status
-
-Both transports are verified end to end. The evidence behind each claim, transport by transport:
-
-**Bluetooth LE:**
-
-- **XInput works.** Windows binds its own Xbox controller driver and lists the device as
-  *"Bluetooth LE XINPUT compatible input device"*. It even sends rumble commands back to us,
-  which only the Xbox driver does.
-- **Three concurrent BLE links** on a single chip, with ~180 kB of heap to spare on the C3 and
-  ~250 kB on the S3.
-- **Sleep/wake cycles** of the input devices work: disconnects are detected, resources freed,
-  and the device reconnects on its own.
-- **Verified end to end on the ESP32-C3 and the ESP32-S3.** The C6 and H2 build and run, and
-  handle the pad and the mouse, but will not connect to our test keyboard — see
-  [Known limitations](#known-limitations).
-
-**USB:**
-
-- **The same XInput driver binds** on the Cyclone 2 interface `USB\VID_3537&PID_1053&MI_00`:
-  `Service=xusb22`, and `XInputGetState` reports the pad in slot 0. The parent is the captured
-  two-interface composite device, with the auxiliary HID function alongside XUSB.
-- **Traffic flows both ways** — three deliberately different `XInputSetState` motor pairs
-  produced three matching `rumble from host` lines in the device log.
-- **The whole chain measured from both ends at once:** `usb ifaces 4 (kbd=1 mouse=1)` and
-  `link: sent 19884 frames (dropped 0)` on the input chip, against `w` → `L=(0,32767)` and
-  `a` → `L=(-32767,0)` read through XInput on the PC.
-- **Buttons, triggers and D-pad** confirmed by Steam's controller test, and the whole thing
-  played in **Apex Legends**.
-
-Getting there required fixing nine separate defects in ESP-IDF's `esp_hid` component and
-working around two limitations in NimBLE's bundled services. All of it is in
-[`AGENTS.md`](AGENTS.md) with the evidence that led to each conclusion.
+See [config-app/README.md](config-app/README.md) and [docs/BLE-CONFIG.md](docs/BLE-CONFIG.md).
 
 ---
 
-## Bluetooth LE
+## What makes this bridge different
 
-One chip holds **three simultaneous BLE links**: two as central, receiving reports from the
-keyboard and the mouse, and one as peripheral, presenting the gamepad to the PC.
+Most simple KBM-to-controller adapters map keys to fixed stick coordinates. That creates very artificial movement: exact cardinals, exact diagonals, instantaneous acceleration and identical repeated transitions.
 
-```
-BLE HID keyboard ─┐
-                  ├─→ ESP32 ─→ BLE HID gamepad ─→ PC (Windows)
-BLE HID mouse   ──┘   (2× central + 1× peripheral)
-```
+This project instead treats keyboard input as a **target direction** and generates a continuous analog-stick trajectory toward it.
 
-### Hardware and supported chips
-
-| Part | Notes |
-|---|---|
-| ESP32-C3 SuperMini | 4 MB flash, **no PSRAM**, native USB (USB Serial/JTAG) — no USB-UART bridge |
-| BLE keyboard | developed against an AULA F99 Pro in BLE 5.0 mode |
-| BLE mouse | developed against an AJAZZ AJ159 Pro in BLE 5.0 mode |
-
-The board connects to the PC with a single USB-C cable, which powers it, flashes it and carries
-the console. No extra wiring.
-
-Other keyboards and mice should work: nothing in the code is specific to these two models
-beyond the report-layout detection, which is driven by the devices' own HID report maps. Two
-device-specific quirks we had to handle are documented (`AGENTS.md` §4.10 and §4.17) and both
-are handled generically.
-
-Every target builds from the same sources; the only per-target file is
-`firmware/sdkconfig.defaults.<target>`.
-
-| Target | Controller | State |
-|---|---|---|
-| `esp32c3` | older family (`BT_CTRL_*`) | **reference platform**, everything verified |
-| `esp32s3` | older family, shares the C3's controller library | **fully verified**: keyboard, mouse, pad, XInput |
-| `esp32c6` | newer family (`BT_LE_*`) | pad and mouse work; our test keyboard does not connect |
-| `esp32h2` | newer family (`BT_LE_*`) | as above; no Wi-Fi on this chip, which suits a BLE-only bridge |
-
-The keyboard problem on the newer controllers is not a configuration mistake and not signal
-strength — it was chased down to the link layer with an HCI trace. See
-[Known limitations](#known-limitations).
-
-### Pairing
-
-Order matters — inputs first, then the PC:
-
-1. Flash the firmware and leave the board powered.
-2. Put the keyboard into BLE pairing mode. The bridge scans in a loop and connects on its own.
-
-   Windows will also see the keyboard and offer to pair it — **dismiss that dialog.** If the
-   keyboard pairs with Windows it will connect there instead of to the bridge.
-3. Same for the mouse.
-4. On the PC: *Settings → Bluetooth → Add device*. In the Xbox profile the bridge advertises as
-   **Xbox Wireless Controller**.
-5. Check that Windows bound the right driver. In `joy.cpl` (Win+R → `joy.cpl`) the device should
-   be called *"Bluetooth LE XINPUT compatible input device"*. If you instead see *"HID-compliant
-   game controller"* or *"6-axis 17-button gamepad"*, the generic driver attached — diagnosis in
-   `AGENTS.md` §4.32.
-
-Pairing keys live in NVS, so after a reboot everything reconnects by itself.
-
-If the log shows `esp_hidh_dev_open() did not return within 45 s`, the bridge **restarts
-itself**. That works around an ESP-IDF bug where a link dropping mid-discovery hangs the calling
-thread forever (`AGENTS.md` §4.23). The PC comes back in ~2 s and the input devices reconnect on
-their own.
-
-**After any change to the HID report descriptor you must remove the pad from the Windows
-Bluetooth list and pair again** — Windows caches the descriptor per bonded device.
-
-### Two gamepad profiles
-
-Bluetooth only; the USB transport uses the captured Cyclone 2 wired XInput profile. Selected in `menuconfig`
-(`APP_GAMEPAD_PROFILE`):
-
-| Profile | What the PC sees |
-|---|---|
-| **Xbox (XInput)** — default | The bridge impersonates a wireless Xbox Series X controller: the HID report descriptor is byte-for-byte that of a real pad, and the PnP ID carries Microsoft's vendor ID with product ID `0x0B13`. Windows then loads its own Xbox driver and exposes the device through **XInput**, so even games that only support XInput can use it. |
-| Generic (DirectInput) | 4 axes and 12 buttons, visible in `joy.cpl`. Games that only speak XInput will not see this. Kept as a fallback. |
-
-Only PIDs `0x0B13` and `0x0B20`–`0x0B27` get the XInput driver — Windows matches on VID/PID
-alone, and the older Xbox One S PID `0x02FD` is **not** on that list (`AGENTS.md` §4.32; this
-cost a full debugging round). Switching profiles changes both the descriptor and the device
-identity, so the pad has to be removed from Windows and paired again.
-
-### Optional: split across two chips
-
-On a board that carries two SoCs wired together — the **ESP Thread Border Router board**, with
-an ESP32-S3 and an ESP32-H2 on one PCB — the bridge can run split across both:
-
-```
-BLE keyboard ──→ S3 (central) ─┐
-                               ├─→ BLE gamepad ──→ PC     (the S3 is the peripheral)
-BLE mouse ─────→ H2 (central) ──→ UART ──→ S3
-```
-
-**The point is not the speed of the wire.** A mouse frame is 11 bytes, which at 921600 baud is
-~119 µs, against a BLE connection interval of 7.5–15 ms: four orders of magnitude apart, so the
-transport is not part of the latency. The gain is **radio time** — each chip serves fewer links
-instead of one antenna interleaving keyboard, mouse and pad.
-
-It also routes around the keyboard limitation above: the mouse works fine on the newer
-controller family and the keyboard needs the older one, so each device ends up on the chip that
-can serve it. Rates per hop are in [Report rates](#report-rates).
-
-Build and flash each chip with its own target; the roles come from the per-target defaults:
-
-```bat
-scripts\build-native-win.bat esp32s3
-scripts\flash-win.bat COM10 esp32s3     REM host: keyboard + pad
-scripts\build-native-win.bat esp32h2
-scripts\flash-win.bat COM11 esp32h2     REM satellite: mouse
-```
-
-Pair the mouse with the H2, the keyboard with the S3, and the pad with the PC. The PC sees one
-controller and no trace of the mouse being on a different radio.
-
-Two things worth knowing if you adapt this to another board:
-
-- **The interconnect pin was measured, not read from a datasheet.** ESP-IDF's `ot_br` example
-  hardcodes GPIO4/5, but its README shows that as DevKit-to-DevKit wiring and it is wrong for
-  this board. `APP_LINK_PROBE_RX` sweeps the input pins and reports where CRC-valid frames
-  arrive; on the BR board the answer is **S3 GPIO17 ← H2 GPIO24**. The link is one-directional,
-  so the host chip's TX stays unassigned.
-- **The H2's console must leave UART.** The link lands on that chip's default UART0 pins, so a
-  UART console would put log text on the same wire. The board gives each chip its own USB
-  socket, so the console goes over USB Serial/JTAG instead.
-
-The link carries a framed, CRC-checked protocol with a keepalive, so silence is meaningful: if
-the satellite disappears, the host releases any held mouse button and the pad and keyboard keep
-working. Measured over 10 951 frames with zero CRC errors.
+- **Measured WASD motion model** — attack, release, turning, opening variation, settling and held drift.
+- **Measured radial behavior** — normal movement targets the outer radius; Walk uses a configurable baseline with bounded held-radius variation.
+- **Mouse → right stick shaping** — sensitivity, EMA smoothing, radial response curve and ADS blending.
+- **Profiles** — Raw, FPS and Precision, with persistent NVS storage.
+- **Live BLE configuration** — tune the bridge without reflashing or disconnecting XInput.
+- **Cyclone 2 USB profile** — the main USB build uses the measured <code>3537:1053</code> Cyclone 2 identity and two-interface USB layout.
+- **Auxiliary Cyclone HID channel** — includes the public 214-byte HID report descriptor and the observed <code>0x0F / 0x10 / 0x12</code> vendor-report path.
+- **1 kHz USB path** — 1 ms XInput IN interval and 1 kHz mapper target on the S3 USB build.
+- **Keyboard/mouse passthrough** — <code>Ctrl+Alt+G</code> swaps the USB identity to plain HID keyboard + mouse.
+- **Measurement tooling** — XInput capture, stick-physics analysis, trace comparison and built-binary USB descriptor validation.
+- **CI coverage** — host-side tests plus firmware builds for the supported ESP32 roles.
 
 ---
 
-## USB
+## Architecture
 
-Two ESP32-S3 boards, wired together with three wires, take USB input devices on one end and
-present a **wired Cyclone 2 XInput identity** on the other. No Bluetooth anywhere:
+### USB / Cyclone 2 path
 
-```
-keyboard 2.4 GHz dongle ─┐                                    ┌─ Cyclone 2 XInput ─→ PC
-                         ├─→ hub ─→ [S3 #1] ────UART────→ [S3 #2] ┘
-mouse 2.4 GHz dongle ────┘         USB host              USB device
-```
+~~~text
+Keyboard / Mouse
+       │
+       ▼
+┌───────────────────────┐
+│ ESP32-S3 #1           │
+│ USB Host + HID parser │
+└──────────┬────────────┘
+           │ UART
+           ▼
+┌───────────────────────────────┐
+│ ESP32-S3 #2                   │
+│ Input mapper + motion engine  │
+│ Cyclone 2 USB device profile  │
+└──────────┬────────────────────┘
+           │ USB
+           ▼
+      Windows / XInput
+~~~
 
-Windows enumerates the captured `3537:1053` Cyclone 2 composite identity. Interface 0 is
-vendor-specific XUSB (class `0xFF`, subclass `0x5D`, protocol `0x01`) and binds to `xusb22`;
-interface 1 is HID and carries the Cyclone keyboard/consumer/mouse collections plus the vendor
-`0x0F/0x10/0x12` channel. **There is no pairing at all**, and the controller works from the
-moment it is plugged in.
+Configuration is deliberately separate:
 
-The complete 80-byte configuration descriptor and the 214-byte auxiliary HID report descriptor
-are checked in the built image by `scripts/check_xinput_descriptor.py`.
+~~~text
+KBM XInput Control
+        ⇅ BLE
+    ESP32-S3 #2
+        │
+  profiles / tuning
+        │
+USB XInput remains connected
+~~~
 
-### What it needs
+The input pipeline is:
 
-- **An ESP32-S3, -S2 or -P4 for each end.** The C3 has no USB-OTG peripheral, so it cannot do
-  this at all.
-- **A USB-UART adapter for the console.** Both boards have their USB port taken, and on the S3
-  the USB Serial/JTAG peripheral shares GPIO19/20 with USB-OTG, so the console must move to
-  UART. One adapter is enough — it swaps between the boards.
-- **A powered hub** for the input devices, and a USB-C to USB-A OTG adapter for the host board.
-- **Three wires between the boards:** `GPIO4` → `GPIO5` (crossed) and a common ground.
+~~~text
+keyboard / mouse
+      ↓
+input mapping
+      ↓
+WASD motion + mouse shaping
+      ↓
+opening / settling / drift
+      ↓
+radial behavior
+      ↓
+controller output layer
+      ↓
+XInput report encoder
+      ↓
+Cyclone 2 USB transport
+~~~
 
-Input devices can be plugged in directly or, as in the setup this was developed on, through
-their **2.4 GHz dongles** — which keeps the keyboard and mouse wireless and draws far less
-current, since a dongle neither lights up nor charges a battery.
+---
 
-### Wiring and flashing
+## Quick start — USB build
 
-Full bench sheet, with the pin header layout, the power arithmetic and every trap met while
-bringing it up: **[`docs/WIRING-USB.md`](docs/WIRING-USB.md)**
-(Polish version: [`docs/WIRING-USB.pl.md`](docs/WIRING-USB.pl.md)).
+The full bench setup is documented in [docs/WIRING-USB.md](docs/WIRING-USB.md).
 
-```bat
+Build and flash the input-side S3:
+
+~~~powershell
 scripts\build-native-win.ps1 esp32s3 s3input
-scripts\flash-win.ps1  COM<n> esp32s3 s3input
+scripts\flash-win.ps1 COM<n> esp32s3 s3input
+~~~
+
+Build and flash the controller-side S3:
+
+~~~powershell
 scripts\build-native-win.ps1 esp32s3 s3pad
-scripts\flash-win.ps1  COM<m> esp32s3 s3pad
-```
+scripts\flash-win.ps1 COM<m> esp32s3 s3pad
+~~~
 
-Two things about flashing these boards, both of which look like failures and are not:
+For normal settings changes you do **not** need a CP2102/USB-UART connection. The <code>s3pad</code> exposes its configuration service over BLE while remaining connected to the PC as the wired controller. UART is still useful for logs and low-level debugging.
 
-- **The cycle is BOOT+RESET → flash → RESET.** The hard reset esptool performs after writing
-  does not leave download mode, and the symptom is indistinguishable from dead firmware until
-  you check with `esptool --before no-reset flash-id`, which only succeeds while the chip sits
-  in the bootloader.
-- **Once the application runs it owns the USB pins, so the COM port disappears.** That is the
-  pad working, not a fault.
+Build the Windows configuration app:
 
-### Passthrough on a hotkey
+~~~powershell
+cd config-app\src-tauri
+cargo build --release
+~~~
 
-`Ctrl+Alt+G` on the keyboard switches the pad chip between the gamepad and a plain HID keyboard
-plus mouse, so the same devices can be used for typing without unplugging anything. Verified in
-both directions:
+The release executable is generated under:
 
-| Mode | Identity | What Windows binds |
-|---|---|---|
-| gamepad | `3537:1053` (Cyclone 2, rev `0352`) | `xusb22`, XInput slot 0 + auxiliary HID |
-| passthrough | `303A:4004` | `kbdhid` and `mouhid` on two report collections |
+~~~text
+config-app\src-tauri\target\release\
+~~~
 
-The Cyclone gamepad identity is already composite. Passthrough remains a second identity because
-it exposes the physical keyboard and mouse directly instead of the Cyclone auxiliary HID protocol.
-Switching therefore disconnects and re-enumerates the USB device, so **the XInput pad disappears
-while passthrough is active**.
+---
 
-The key is `APP_PASSTHROUGH_KEYCODE` and the feature can be turned off with
-`APP_USB_PASSTHROUGH`.
+## Cyclone 2 USB profile
+
+The current main USB profile is based on the owner's physical GameSir Cyclone 2 in wired XInput mode.
+
+| Property | Main USB profile |
+|---|---|
+| VID | <code>0x3537</code> |
+| PID | <code>0x1053</code> |
+| Device revision | <code>0x0352</code> |
+| USB version | <code>2.00</code> |
+| EP0 | 64 bytes |
+| Device class | <code>00 / 00 / 00</code> |
+| Product string | <code>Xbox 360 Controller for Windows</code> |
+| Configurations | 1 |
+| Interfaces | 2 |
+| XUSB interface | <code>FF / 5D / 01</code> |
+| XInput IN | <code>0x82</code>, 32 B, 1 ms |
+| XInput OUT | <code>0x02</code>, 32 B, 8 ms |
+| Auxiliary HID IN | <code>0x84</code>, 64 B, 1 ms |
+| Auxiliary HID OUT | <code>0x04</code>, 64 B, 5 ms |
+| Auxiliary HID report descriptor | 214 bytes |
+
+The **80-byte USB configuration layout and 16-byte XUSB <code>0x21</code> descriptor were captured from the physical controller**. The 214-byte auxiliary HID report descriptor comes from public GameSir/Cyclone reverse-engineering data and was cross-checked against the controller's observed interface layout and report traffic.
+
+The built <code>s3pad</code> image is checked by [scripts/check_xinput_descriptor.py](scripts/check_xinput_descriptor.py), so descriptor drift is caught in CI instead of relying on source inspection.
+
+### Auxiliary HID behavior currently implemented
+
+The secondary HID interface supports the observed/documented vendor path:
+
+- <code>0x0F</code> host → controller commands
+- <code>0x10</code> controller responses
+- <code>0x12</code> live state reports
+- <code>0xF2</code> heartbeat handling
+- measured approximately 2-second live-stream timeout after heartbeat stops
+- profile Get/Set response framing
+- documented auxiliary rumble command
+- live control state and timestamp fields
+
+Unknown firmware-specific register contents are not invented. The bridge also has no physical IMU, so unverified gyro/accelerometer fields are kept neutral rather than filled with arbitrary noise.
+
+---
+
+## Human-like left-stick motion
+
+The FPS profile is designed around measured controller movement rather than exact digital-to-analog jumps.
+
+### Current measured defaults
+
+| Setting | Default |
+|---|---:|
+| Normal held radius | 100% |
+| Walk baseline | 45% |
+| Walk clamp | 20–80% |
+| Walk held-radius drift | ±2.00 percentage points |
+| Attack | 110 ms |
+| Opening variation max | 6.50° |
+| Opening settling | 200 ms |
+| Ongoing angular drift | 0.80° |
+| Variation pace | 750 ms |
+| Turn pull-in | 0% |
+
+Release remains configurable because the available real-controller captures were not stable enough to treat it as a fixed controller constant.
+
+### What the controls mean
+
+- **Attack** — time from center toward the requested movement magnitude.
+- **Release** — return behavior when an axis is released.
+- **Opening variation** — a fresh bounded angular offset when a new movement begins.
+- **Settling** — how gradually that opening offset fades toward the requested direction.
+- **Ongoing drift** — small angular movement that continues while the direction is held.
+- **Variation pace** — how often the held-drift target changes.
+- **Walk baseline** — target magnitude while Walk is active.
+- **Held-radius drift** — small smooth magnitude changes around the Walk baseline.
+
+The direction guards prevent the variation layer from reversing the direction actually requested by the player.
+
+A fixed adapter might repeatedly emit:
+
+~~~text
+W → (0, 32767)
+W → (0, 32767)
+W → (0, 32767)
+~~~
+
+The motion engine instead produces a continuous trajectory that approaches and moves around the intended target while remaining bounded by the configured profile.
+
+Raw mode bypasses the motion-variation layer when deterministic output is required.
+
+---
+
+## Mouse → right-stick model
+
+Mouse motion is mapped radially onto the right stick with:
+
+- configurable sensitivity divisor
+- EMA smoothing expressed in time
+- radial soft-center response shaping
+- circular clamping
+- right-mouse-button ADS scale
+- configurable ADS blend time
+
+The configuration app previews the response curve and exposes low-rate BLE telemetry without replacing the latency-sensitive USB path.
 
 ---
 
 ## Input mapping
 
-Shared by both transports. In the Bluetooth build the meaning depends on the selected profile;
-over USB it is always the Xbox column.
+The default XInput mapping is:
 
-| Input | Xbox profile (XInput) | Generic profile |
-|---|---|---|
-| `W` / `S` / `A` / `D` | left stick | left stick |
-| arrow keys | **D-pad** | unused |
-| mouse movement | right stick | right stick |
-| left mouse button | **right trigger (RT)** | button 1 |
-| right mouse button | **left trigger (LT)** | button 2 |
-| middle mouse button | right stick click (RS) | button 3 |
-| `Space` | **A** | button 4 |
-| left `Shift` | left stick click (LS) | button 5 |
-| left `Ctrl` | **B** | button 6 |
-| `E` | **X** | button 7 |
-| `Q` | **Y** | button 8 |
-| `R` | LB | button 9 |
-| `F` | RB | button 10 |
-| `Tab` | View | button 11 |
-| `Esc` | Menu | button 12 |
-
-Diagonals on the left stick are scaled so that moving diagonally is not faster than moving
-straight. The right stick gets a smoothed, scaled mouse delta and returns to centre when the
-mouse stops.
-
-Two things worth knowing when testing the Xbox profile:
-
-- **Triggers are analog, not buttons.** A mouse click drives one to full deflection, but nothing
-  lights up in the `joy.cpl` button grid — a trigger shows up as an axis. The device log states
-  it plainly: `xbox: LT=1023 RT=0 …`.
-- **The D-pad only exists in the Xbox profile.** The generic descriptor has no hat switch.
-
-The assignment lives in one table, `s_xbox_ctrl` in
-[`firmware/main/ble_gamepad.c`](firmware/main/ble_gamepad.c). `input_mapper` does not know which
-profile or transport is active, so changing the mapping leaves the input side untouched.
-
-**Mouse sensitivity is `APP_MOUSE_SCALE_DIV`** (higher = less sensitive). Full stick deflection
-corresponds to a mouse speed of `div * 400` counts **per second** — per second, not per task
-tick, so the feel does not change when the report rate does. The default of 24 means 9600
-counts/s; the USB pad variant raises it to 64, because at 1 kHz with the full resolution of the
-filter 9600 counts/s is one flick of the wrist on a high-DPI mouse. Expect to try a few values:
-the useful setting depends on mouse DPI, which the firmware cannot know. Changing it needs only a
-rebuild, never re-pairing.
-
-Connection intervals are configurable too, for the Bluetooth transport: `APP_PAD_CONN_ITVL` for
-the PC link and `APP_INPUT_CONN_ITVL` for the input links, both in units of 1.25 ms. The firmware
-walks a ladder from the configured value upwards, uses the shortest interval the controller
-accepts, and logs each attempt.
-
-## Report rates
-
-Every rate figure in this project, measured rather than assumed. **Bluetooth, one chip:**
-
-| Hop | Rate | Set by |
-|---|---|---|
-| keyboard / mouse → ESP32 | 15 ms = **66 Hz** | the controller's floor as central — see [Known limitations](#known-limitations) |
-| ESP32 → PC (pad) | 7.5 ms = **133 Hz** | Windows, which is the central on that link |
-
-**Bluetooth, split across two chips** — the mouse gains because the H2's newer controller will
-initiate a shorter interval:
-
-| Hop | Rate |
+| Input | Controller output |
 |---|---|
-| mouse → H2 | 7.5 ms = **133 Hz** |
-| H2 → S3 over UART | 119 µs per frame — not a limiter |
-| keyboard → S3 | 15 ms = 66 Hz (133 Hz whenever the keyboard itself asks) |
-| S3 → PC (pad) | 7.5 ms = **133 Hz** |
+| <code>W / A / S / D</code> | Left stick |
+| Arrow keys | D-pad |
+| Mouse movement | Right stick |
+| Mouse 1 | RT |
+| Mouse 2 | LT |
+| Mouse 3 | R3 |
+| <code>Space</code> | A |
+| Left <code>Shift</code> | L3 |
+| Left <code>Ctrl</code> | B |
+| <code>E</code> | X |
+| <code>Q</code> | Y |
+| <code>R</code> | LB |
+| <code>F</code> | RB |
+| <code>Tab</code> | View |
+| <code>Esc</code> | Menu |
 
-**USB:**
+Mouse 1–5, keyboard buttons and wheel pulses can be remapped through the profile system.
 
-| Hop | Rate | Set by |
+---
+
+## Controller measurement & validation
+
+The project intentionally separates **measurement** from **modeling**. Constants should come from captures where practical rather than from guessed “humanization” values.
+
+| Tool | Purpose |
+|---|---|
+| [scripts/capture_xinput.py](scripts/capture_xinput.py) | Capture Windows-observed XInput state and packet changes |
+| [scripts/analyze_stick_physics.py](scripts/analyze_stick_physics.py) | Analyze center, held radius/angle, opening, turns, press/release and sweeps |
+| [scripts/compare_input_traces.py](scripts/compare_input_traces.py) | Compare controller/API traces |
+| [scripts/check_xinput_descriptor.py](scripts/check_xinput_descriptor.py) | Validate the USB identity in the built firmware image |
+| [scripts/xinput_rumble.py](scripts/xinput_rumble.py) | Verify XInput state and host → controller rumble traffic |
+
+Capture procedures are documented in:
+
+- [docs/CONTROLLER-PHYSICS-CAPTURE.md](docs/CONTROLLER-PHYSICS-CAPTURE.md)
+- [docs/CONTROLLER-VALIDATION.md](docs/CONTROLLER-VALIDATION.md)
+- [docs/INPUT-PROFILES.md](docs/INPUT-PROFILES.md)
+
+The USBPcap work used for the Cyclone profile also separates endpoint polling frequency from actual completed reports. A 1 ms endpoint interval does not imply that an unchanged XInput state must be retransmitted every millisecond.
+
+---
+
+## Current fidelity status
+
+### Implemented / evidence-backed
+
+- Cyclone 2 <code>3537:1053</code>, revision <code>0352</code>
+- EP0 and device/configuration layout
+- two-interface XUSB + auxiliary HID structure
+- captured endpoint addresses, sizes and intervals
+- captured 16-byte XUSB vendor descriptor
+- public 214-byte Cyclone/GameSir auxiliary HID descriptor
+- normal 20-byte XInput state reports
+- change-driven XInput publication behavior
+- auxiliary HID <code>0x0F / 0x10 / 0x12</code> transport
+- heartbeat-controlled live-state streaming
+- measured 1 ms auxiliary report cadence while active
+- measured WASD attack/opening/settling/radial defaults
+- BLE configuration protocol and Windows UI
+
+### Still being measured / refined
+
+- exact Cyclone stick output quantization
+- center offset and idle-noise distribution
+- positive/negative and X/Y quantization asymmetry
+- return hysteresis
+- complete GameSir register map
+- firmware-specific auxiliary commands
+- real IMU behavior
+- any remaining raw USB packet quirks not visible through the current captures
+
+Those items remain explicit instead of being replaced with invented behavior.
+
+---
+
+## Bluetooth LE transport
+
+The project also retains the original one-chip BLE transport. In that mode the ESP32 acts as a BLE central for the keyboard and mouse and as a BLE gamepad peripheral toward the PC.
+
+~~~text
+BLE keyboard ─┐
+              ├─→ ESP32 ─→ BLE gamepad ─→ Windows
+BLE mouse   ──┘
+~~~
+
+The BLE and USB transports share the mapper and profile logic, but they have different transport constraints. USB is the primary path for the Cyclone 2 profile and 1 kHz controller work.
+
+---
+
+## Hardware
+
+### USB configuration
+
+- 2× ESP32-S3 boards
+- powered USB hub for keyboard/mouse input
+- USB-C/OTG connection as appropriate for the host board
+- UART connection between the S3 boards
+- common ground
+- optional USB-UART adapter for logs/flashing workflow
+
+See [docs/WIRING-USB.md](docs/WIRING-USB.md) for the current bench wiring and flashing notes.
+
+### BLE configuration
+
+A single supported ESP32 can run the BLE-only bridge. See the build defaults under <code>firmware/sdkconfig.defaults.*</code> and the detailed engineering notes in [AGENTS.md](AGENTS.md).
+
+---
+
+## Passthrough mode
+
+<code>Ctrl+Alt+G</code> switches the USB device between the controller identity and plain keyboard/mouse passthrough.
+
+| Mode | USB identity | Windows behavior |
 |---|---|---|
-| dongle → input chip | **~750 Hz** | the dongle's `bInterval`, i.e. 1 ms polling |
-| input chip → pad chip | 119 µs per frame at 921600 baud | not a limiter — ~11 % of the wire at 1000 frames/s |
-| pad chip → PC | **997 Hz** transport ceiling; 830 Hz *observed* with a real mouse | the IN endpoint's 1 ms interval |
+| Controller | <code>3537:1053</code> | Cyclone 2 XUSB + auxiliary HID |
+| Passthrough | <code>303A:4004</code> | Standard HID keyboard + mouse |
 
-Those last two numbers mean different things and the difference matters. Both were measured from
-the PC with `scripts/xinput_rumble.py --rate`, in a poll loop fast enough not to be the limit
-itself (415 000 polls/s):
+Switching identity requires USB re-enumeration, so XInput temporarily disconnects while passthrough mode is active.
 
-- **997 Hz** is the transport ceiling, taken with `APP_DEBUG_PAD_RATE_PROBE`, which forces a
-  different report every tick. It does not depend on anyone's hand, so it is the number to trust.
-- **830 Hz** is with real mouse input during brisk movement. Slow movement gives far less — 70 Hz
-  was measured — and that is correct rather than broken: a report only goes out when the state
-  changes, and the filter is designed to hold a *steady* deflection at a steady mouse speed. The
-  update count therefore measures how much the stick value varies, not how good the pipeline is.
+---
 
-Three arithmetic fixes in the mapper were needed to get there, none of them in USB: the filter
-time constant and the sensitivity were expressed in ticks rather than in time, so raising the rate
-silently changed the feel; the fixed-point accumulator was too coarse and stalled at 1 kHz; and
-the result was truncated to whole mouse counts per tick, which at 1 kHz left three usable levels.
-Before-and-after numbers are in `AGENTS.md` §4.40.
+## Repository layout
 
-**Two traps worth knowing if you change these settings.** `pdMS_TO_TICKS()` rounds down to whole
-ticks, so a report period shorter than one FreeRTOS tick silently becomes one tick — at the
-default 100 Hz tick a 1 ms period becomes 10 ms. The USB pad variant therefore sets
-`CONFIG_FREERTOS_HZ=1000`, and the mapper logs the rate it actually achieves rather than the one
-requested. And `APP_XINPUT_EP_INTERVAL_MS` at 1 ms is **the one field where the USB descriptor is
-no longer byte-for-byte** the real controller's; that is safe, because `xusb22.inf` matches on
-VID/PID alone and never reads the descriptor, and `check_xinput_descriptor.py` reports the
-deviation rather than passing silently. Set it back to 4 for exact fidelity at 250 Hz.
+~~~text
+firmware/       ESP-IDF firmware and per-role defaults
+config-app/     Windows/Tauri BLE configuration application
+scripts/        build, flash, capture, validation and analysis tools
+tests/          host-side regression tests
+docs/           wiring, protocol, profiles and measurement documentation
+AGENTS.md       engineering notes and evidence behind implementation decisions
+~~~
 
-## Requirements and build
+---
 
-- **ESP-IDF v5.5.1** for the Bluetooth transport. Not older: `CONFIG_BT_NIMBLE_GATTC_AUTO_PAIR`
-  does not exist before v5.4.3, and without it the keyboard will not hand over its reports
-  (`AGENTS.md` §4.1). IDF 6.1 builds every variant after one portability fix, but see the note on
-  the patched component below.
-- Windows for flashing and the console. Building works either natively on Windows or in WSL.
-- Python with `pyserial` for the console scripts. The system Python usually lacks it; the
-  interpreter shipped with ESP-IDF has it, and `scripts\monitor-win.bat` finds it for you.
+## Research scope
 
-Paths to ESP-IDF default to `%USERPROFILE%\esp\v5.5.1\esp-idf` and can be overridden with
-`set IDF_WIN=D:\esp\v5.5.1\esp-idf`.
+This repository is used as a **first-party controller-input and anti-cheat evaluation platform**.
 
-> **This project ships a patched copy of an ESP-IDF component.**
-> `firmware/components/esp_hid/` holds a copy of `esp_hid` with a one-line fix for a bug that
-> made a device unable to reconnect after sleeping: `services_discovered` was never reset, so the
-> third device open corrupted the caller's stack (`AGENTS.md` §4.27). The copy is **pinned to IDF
-> 5.5.1** and must be regenerated if you change IDF version;
-> `firmware/components/esp_hid/PATCH.diff` contains just the delta. To confirm the build used our
-> copy rather than the one from IDF: `python scripts/check_local_esp_hid.py`.
+The useful distinction is not simply “real controller vs emulator.” The project keeps three things separable:
 
-Natively on Windows, no WSL needed:
+1. **USB identity** — descriptors, interfaces, endpoints and strings.
+2. **Transport behavior** — timing, heartbeat, change publication and auxiliary reports.
+3. **Input behavior** — stick trajectories, radial behavior, variation and mouse shaping.
 
-```bat
-scripts\build-native-win.bat              REM build for esp32c3 (the default target)
-scripts\build-native-win.bat esp32s3      REM ...or any other supported target
-scripts\build-native-win.bat menuconfig   REM configure
-scripts\flash-win.bat COM6                REM flash
-scripts\monitor-win.bat COM6 30           REM console for 30 s, without resetting the board
-scripts\monitor-win.bat COM6 30 reset     REM ...and with a deliberate reset
-scripts\reboot-win.bat COM6               REM reboot without opening a console
-scripts\erase-win.bat COM6 esp32c3        REM wipe the chip, pairing keys included
-```
+That makes it possible to test whether a detector is reacting to a genuine behavioral signal or merely to a simplistic fingerprint such as exact 45° angles, fixed radii, VID/PID, or endpoint interval.
 
-There are `.ps1` equivalents of the build and flash scripts, and the USB variants need them:
-ESP-IDF's newer **EIM installer** puts the Python environment somewhere `export.bat` does not
-look, so every `.bat` script fails on such an installation with `'idf.py' is not recognized`.
-`scripts/idf-env.ps1` understands both layouts, and `build-native-win.ps1` and `flash-win.ps1`
-stand on it. They also take a **variant** name, which is how one target carries two roles:
-
-```powershell
-scripts\build-native-win.ps1 esp32s3 s3pad
-scripts\flash-win.ps1 COM5 esp32s3 s3input -Uart   # -Uart: flash through a USB-UART adapter
-```
-
-Or building in WSL, flashing from Windows:
-
-```bat
-scripts\build-win.bat esp32c3
-scripts\flash-win.bat COM6 esp32c3
-```
-
-Both build paths use **separate build directories** (`build.esp32c3` for WSL,
-`build.win.esp32c3` for Windows), because absolute paths differ between the two and CMake will
-not tolerate them in one directory. `flash-win.bat` picks whichever was built later.
-
-Two ESP-IDF versions can coexist, which is how this project compared controller behaviour across
-releases. `scripts/build.sh` takes both the IDF path and a build-directory suffix:
-
-```bash
-IDF_DIR=~/esp/v6.0.2/esp-idf BUILD_SUFFIX=.idf602 ./scripts/build.sh esp32h2
-```
-
-That yields `build.esp32h2.idf602` and its own `sdkconfig`, leaving the normal build alone.
-Flashing such an image needs `esptool` directly — the scripts only look for `build.<target>` and
-`build.win.<target>`; the offsets are in `flasher_args.json`.
-
-On a board with native USB the DTR/RTS lines drive reset and the bootloader, so `monitor.py`
-opens the port with both disabled and will not restart the chip, while `reset_monitor.py` resets
-deliberately.
+---
 
 ## Known limitations
 
-> **The mouse-to-stick arithmetic changed after the Bluetooth build was last verified on
-> hardware, and that change is UNTESTED over BLE.** `input_mapper.c` now expresses the filter
-> time constant and the sensitivity in time rather than in task ticks, and no longer truncates the
-> result to whole mouse counts per tick (`AGENTS.md` §4.40). It was measured on the USB pad only.
->
-> At a 100 Hz report rate, which is what the BLE build uses, the nominal sensitivity and time
-> constant come out identical to the hand-tuned values of `AGENTS.md` §4.22. What differs is
-> resolution: small movements now register proportionally instead of being rounded away, so the
-> right stick will feel finer and possibly livelier than before.
->
-> **If the BLE build misbehaves, go back to commit `c25c017`** — the last commit with the
-> arithmetic exactly as it was when the Bluetooth bridge was verified end to end, and one that
-> already contains all of the USB work:
->
-> ```
-> git checkout c25c017          # inspect it
-> git revert 9a5f535            # or drop just this change on a branch
-> ```
+- Windows/XInput is the primary target.
+- Exact Cyclone stick quantization and idle-center statistics are still being measured.
+- The auxiliary HID implementation intentionally does not fabricate unknown GameSir register values or IMU data.
+- BLE hardware/connection behavior varies across ESP32 controller families; see [AGENTS.md](AGENTS.md) and [docs/CONTROLLER-VALIDATION.md](docs/CONTROLLER-VALIDATION.md).
+- The configuration app requires BLE for settings even though game input itself can remain entirely USB.
 
-- **Bluetooth input rate is capped at 66 Hz (15 ms).** As central, the controller refuses to
-  *initiate* any connection interval below 15 ms, returning HCI `0x12` — measured identically on
-  the ESP32-C3 and the ESP32-S3, which share the same controller library, so this is a property
-  of that controller family rather than of one board. Six hypotheses were eliminated by separate
-  measurements — radio capacity, link count, grid alignment, `ce_len`, supervision timeout and the
-  scanner — and there is no Kconfig option for it (`AGENTS.md` §4.33). The same controller happily
-  *maintains* a shorter interval when the peer asks for one: that is how the pad link reaches
-  7.5 ms with Windows, and how our test keyboard ends up at 7.5 ms while the mouse, which never
-  asks, stays at 15 ms. The [split](#optional-split-across-two-chips) and USB transports both
-  route around it.
-- **On the ESP32-C6 and ESP32-H2 our test keyboard does not connect.** The pad and the mouse work
-  there. An HCI trace from the controller's own log shows what happens: the controller reports the
-  connection as established, and the link then dies immediately with HCI `0x3E` ("Connection
-  Failed to be Established"), i.e. the two sides never meet on the first connection events. The
-  same firmware, keyboard and room work on the C3 and S3 — at a signal 42 dB *weaker*. Fifteen
-  hypotheses were eliminated by measurement, including three ESP-IDF versions and a synthetic
-  keyboard that copies the real one byte for byte and does connect. Full evidence in `AGENTS.md`
-  §4.35.
-- **The USB pad's observable update rate depends on how you move**, between 70 Hz and 830 Hz
-  against a 997 Hz transport ceiling. That is a property of the smoothing filter rather than a
-  fault — see [Report rates](#report-rates).
-- **Windows only.** The XInput profiles target Windows specifically. The generic DirectInput
-  profile should work anywhere, but is untested elsewhere.
-- **The `esp_hid` patch is pinned to IDF 5.5.1.** IDF 6.0.2 and 6.1 fix four of the nine defects
-  we patch, so on those the diff has to be rewritten rather than moved — and our copy currently
-  *shadows* the fixed upstream one. This affects the Bluetooth roles only; the USB variants link
-  the component but never use it.
+---
 
-## Diagnostics
+## License and attribution
 
-Optional, all off by default, all in `menuconfig`. Each exists because it answered a question
-guesswork could not:
+This project is released under the MIT License — see [LICENSE](LICENSE).
 
-| Option | What it does |
-|---|---|
-| `APP_DEBUG_SCAN_ONLY` | scans and logs, never connects — the only way to measure what a device really does in the air, since connecting stops the scan and distorts the measurement |
-| `APP_ROLE_FAKE_KEYBOARD` | turns the board into an advertiser impersonating our test keyboard byte for byte, with adjustable interval, address type, flags and transmit power; gives a peer whose behaviour you control |
-| `APP_DEBUG_CTRL_LOG_DUMP` | dumps the C6/H2 controller's internal log, HCI included, after a device open fails or succeeds; `scripts/decode_ctrl_log.py` turns the hex into readable HCI |
-| `APP_LINK_PROBE_RX` | sweeps candidate input pins and reports where CRC-valid frames from the other chip arrive — how the S3↔H2 wiring on the BR board was established, since the documentation does not give it |
-| `APP_GAMEPAD_SELFTEST` | the pad sweeps its sticks and cycles buttons, so the descriptor can be exercised with no keyboard or mouse present |
-| `APP_DEBUG_PAD_RATE_PROBE` | forces a different pad report every tick, so a packet count measures the transport instead of the smoothing filter and the hand on the mouse |
-| `APP_DEBUG_WATCH_ADDR` | arms a hardware write watchpoint on an address, so a memory corruption panics with the backtrace of the culprit rather than the victim |
+Third-party code, captured descriptor provenance and upstream licenses are documented in [THIRD-PARTY.md](THIRD-PARTY.md).
 
-Two host-side tools exist for the same reason — they answer questions the device log cannot:
-
-| Script | What it answers |
-|---|---|
-| `scripts/xinput_rumble.py` | whether XInput actually *talks* to the pad, rather than merely whether a driver bound: it reads all four slots through `XInputGetState`, then sends three deliberately different motor pairs so the device log can be matched against them line by line. `--watch <s>` is a live state view keyed on `dwPacketNumber`, the end-to-end test taken from the side a game reads; `--rate <s>` measures how often the pad really updates |
-| `scripts/check_xinput_descriptor.py` | whether the USB descriptor that will really be on the wire matches a Wireshark capture of a genuine controller — it parses the **built binary**, not the source |
-| `scripts/check_doc_links.py` | whether every cross-reference in this documentation still resolves — file links and `#anchors` alike. The docs deliberately point at each other so that one fact lives in one place, and that only stays true if a rename cannot break it silently |
-
-## Licence and attribution
-
-This project is released under the MIT licence — see [`LICENSE`](LICENSE).
-
-- The Xbox HID report descriptor is derived from
-  [**Mystfit/ESP32-BLE-CompositeHID**](https://github.com/Mystfit/ESP32-BLE-CompositeHID) (MIT),
-  which read it from a physical controller. We do not vendor their code: the descriptor is
-  regenerated by `scripts/gen_xbox_report_map.py` into `firmware/main/xbox_report_map.h`. See
-  [`THIRD-PARTY.md`](THIRD-PARTY.md).
-- The USB XInput descriptor and report format come from a Wireshark capture of a genuine Xbox 360
-  wired controller published on partsnotincluded.com, cross-checked against the Linux `xpad`
-  driver. See [`THIRD-PARTY.md`](THIRD-PARTY.md).
-- `firmware/components/esp_hid/` is a modified copy of a component from
-  [**ESP-IDF**](https://github.com/espressif/esp-idf) (Apache-2.0). The modifications are marked
-  with `LOCAL PATCH` comments and isolated in `PATCH.diff`.
-
-This project is not affiliated with or endorsed by Microsoft or Espressif. It presents
-Microsoft's vendor and product IDs so that Windows will load its own driver; that is
-interoperability with hardware the author owns, and it is not intended for redistribution as a
-product.
+The project is not affiliated with or endorsed by GameSir, Microsoft or Espressif. Product names and protocol identifiers are used for interoperability, measurement and compatibility research.
