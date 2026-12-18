@@ -10,7 +10,7 @@ at 1 ms with no pairing anywhere.
 | architecture | 2× BLE central + 1× BLE peripheral, one chip | USB host → UART → USB device, two chips |
 | chips | **one** ESP32 | **two** ESP32-S3 |
 | input devices | BLE keyboard and mouse | USB HID keyboard/mouse interfaces, including standard boot devices and descriptor-parsed report-mode devices |
-| what the PC sees | wireless **Xbox Series X** pad | wired **Xbox 360** pad |
+| what the PC sees | wireless **Xbox Series X** pad | wired **GameSir Cyclone 2** XInput identity |
 | pairing | keyboard, mouse and pad each pair once | **none at all** |
 | works before Windows boots | no | **yes**, including firmware setup screens |
 | pad update rate | 133 Hz | **1 kHz** (997 Hz measured) |
@@ -275,7 +275,7 @@ working. Measured over 10 951 frames with zero CRC errors.
 ## USB
 
 Two ESP32-S3 boards, wired together with three wires, take USB input devices on one end and
-present a **wired Xbox 360 controller** on the other. No Bluetooth anywhere:
+present a **wired Cyclone 2 XInput identity** on the other. No Bluetooth anywhere:
 
 ```
 keyboard 2.4 GHz dongle ─┐                                    ┌─ Xbox 360 pad (XInput) ─→ PC
@@ -338,7 +338,7 @@ both directions:
 
 | Mode | Identity | What Windows binds |
 |---|---|---|
-| gamepad | `045E:028E` | `xusb22`, XInput slot 0 |
+| gamepad | `3537:1053` (Cyclone 2, rev `0352`) | `xusb22`, XInput slot 0 + auxiliary HID |
 | passthrough | `303A:4004` | `kbdhid` and `mouhid` on two report collections |
 
 **It has to be two identities rather than one composite device.** `xusb22` binds at *device*
