@@ -32,6 +32,14 @@ cc -std=c11 -Wall -Wextra -Werror -I"$root/firmware/main" \
 "$out"
 rm -f "$out"
 
+out="$root/.native-test-wasd-stateful"
+cc -std=c11 -Wall -Wextra -Werror -I"$root/firmware/main" \
+  "$root/firmware/main/input_curve.c" "$root/firmware/main/input_spring.c" \
+  "$root/firmware/main/input_variation.c" "$root/tests/test_wasd_stateful_pipeline.c" \
+  -lm -o "$out"
+"$out"
+rm -f "$out"
+
 out="$root/.native-test-link-motion"
 cc -std=c11 -Wall -Wextra -Werror -I"$root/firmware/main" \
   "$root/firmware/main/link_motion_backlog.c" "$root/tests/test_link_motion_backlog.c" -o "$out"
