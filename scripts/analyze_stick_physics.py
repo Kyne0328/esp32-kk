@@ -234,46 +234,147 @@ def crossing_time(samples: list[dict[str, float | int]], indices: range,
 
 def analyze_press_release(samples: list[dict[str, float | int]],
                           active_threshold: float = 5.0,
-                          min_peak_percent: float = 20.0) -> dict:
+                          primary_threshold: float = 70.0,
+                          min_primary_hold_ms: float = 300.0) -> dict:
+    # Require a sustained high-radius hold so short release/rebound lobes are
+    # not misclassified as fresh intentional presses.
+    primary_holds = [
+        (start, end)
+        for start, end in active_runs(samples, primary_threshold)
+        if duration_ms(samples, start, end) >= min_primary_hold_ms
+    ]
+    if not primary_holds:
+        raise ValueError("no sustained primary press/release cycles were found")
+
     cycles = []
-    runs = active_runs(samples, active_threshold)
-    for run_index, (start, end) in enumerate(runs):
-        peak_index = max(range(start, end + 1),
-                         key=lambda i: float(samples[i]["radius"]))
-        peak = float(samples[peak_index]["radius"])
-        if peak < min_peak_percent:
-            continue
-        rise10 = crossing_time(samples, range(start, peak_index + 1), peak * 0.10, True)
-        rise90 = crossing_time(samples, range(start, peak_index + 1), peak * 0.90, True)
+    for hold_index, (hold_start, hold_end) in enumerate(primary_holds):
+        previous_limit = primary_holds[hold_index - 1][1] + 1 if hold_index else 0
+        next_limit = (
+            primary_holds[hold_index + 1][0] - 1
+            if hold_index + 1 < len(primary_holds)
+            else len(samples) - 1
+        )
 
-        search_end = (runs[run_index + 1][0] - 1
-                      if run_index + 1 < len(runs) else len(samples) - 1)
-        fall90: int | None = None
-        for index in range(peak_index, search_end + 1):
-            if float(samples[index]["radius"]) < peak * 0.90:
-                fall90 = int(samples[max(peak_index, index - 1)]["time_ns"])
+        press_start = hold_start
+        for index in range(hold_start, previous_limit, -1):
+            if float(samples[index - 1]["radius"]) < active_threshold:
+                press_start = index
                 break
-        fall10 = crossing_time(samples, range(peak_index, search_end + 1),
-                               peak * 0.10, False)
 
-        attack_ms = ((rise90 - rise10) / 1_000_000.0
-                     if rise10 is not None and rise90 is not None and rise90 >= rise10
-                     else None)
-        release_ms = ((fall10 - fall90) / 1_000_000.0
-                      if fall90 is not None and fall10 is not None and fall10 >= fall90
-                      else None)
+        peak_index = max(
+            range(press_start, hold_end + 1),
+            key=lambda index: float(samples[index]["radius"]),
+        )
+        peak = float(samples[peak_index]["radius"])
+        rise10 = crossing_time(
+            samples, range(press_start, peak_index + 1), peak * 0.10, True
+        )
+        rise90 = crossing_time(
+            samples, range(press_start, peak_index + 1), peak * 0.90, True
+        )
+        attack_ms = (
+            (rise90 - rise10) / 1_000_000.0
+            if rise10 is not None and rise90 is not None and rise90 >= rise10
+            else None
+        )
+
+        fall90 = None
+        fall10 = None
+        for index in range(hold_end + 1, next_limit + 1):
+            radius = float(samples[index]["radius"])
+            if fall90 is None and radius < peak * 0.90:
+                fall90 = int(samples[max(hold_end, index - 1)]["time_ns"])
+            if fall90 is not None and radius < peak * 0.10:
+                fall10 = int(samples[index]["time_ns"])
+                break
+        release_ms = (
+            (fall10 - fall90) / 1_000_000.0
+            if fall90 is not None and fall10 is not None and fall10 >= fall90
+            else None
+        )
+
+        hold_end_time = int(samples[hold_end]["time_ns"])
+        direction_window = [
+            sample
+            for sample in samples[hold_start:hold_end + 1]
+            if hold_end_time - int(sample["time_ns"]) <= 200_000_000
+        ]
+        mean_x = statistics.fmean(float(sample["x"]) for sample in direction_window)
+        mean_y = statistics.fmean(float(sample["y"]) for sample in direction_window)
+        direction_mag = math.hypot(mean_x, mean_y)
+
+        opposite_peak = None
+        opposite_peak_ms = None
+        return_peak = None
+        return_peak_ms = None
+        if direction_mag > 1.0 and hold_end < next_limit:
+            unit_x = mean_x / direction_mag
+            unit_y = mean_y / direction_mag
+            projection = []
+            for index in range(hold_end + 1, next_limit + 1):
+                elapsed_ms = (
+                    int(samples[index]["time_ns"]) - hold_end_time
+                ) / 1_000_000.0
+                if elapsed_ms > 150.0:
+                    break
+                signed = (
+                    float(samples[index]["x"]) * unit_x
+                    + float(samples[index]["y"]) * unit_y
+                ) * 100.0 / AXIS_MAX
+                projection.append((elapsed_ms, signed))
+
+            crossing = next(
+                (position for position, point in enumerate(projection)
+                 if point[1] <= 0.0),
+                None,
+            )
+            if crossing is not None:
+                position = crossing
+                opposite_lobe = []
+                while position < len(projection) and projection[position][1] <= 0.0:
+                    opposite_lobe.append(projection[position])
+                    position += 1
+                if opposite_lobe:
+                    point = min(opposite_lobe, key=lambda item: item[1])
+                    opposite_peak = abs(point[1])
+                    opposite_peak_ms = point[0]
+
+                same_lobe = []
+                while position < len(projection) and projection[position][1] >= 0.0:
+                    same_lobe.append(projection[position])
+                    position += 1
+                if same_lobe:
+                    point = max(same_lobe, key=lambda item: item[1])
+                    return_peak = point[1]
+                    return_peak_ms = point[0]
+
         cycles.append({
             "peak_radius_percent": rounded(peak),
+            "primary_hold_ms": rounded(duration_ms(samples, hold_start, hold_end)),
             "attack_10_to_90_ms": rounded(attack_ms),
             "release_90_to_10_ms": rounded(release_ms),
+            "first_opposite_rebound_percent": rounded(opposite_peak),
+            "first_opposite_rebound_peak_ms": rounded(opposite_peak_ms),
+            "first_return_rebound_percent": rounded(return_peak),
+            "first_return_rebound_peak_ms": rounded(return_peak_ms),
         })
 
-    attacks = [float(c["attack_10_to_90_ms"]) for c in cycles
-               if c["attack_10_to_90_ms"] is not None]
-    releases = [float(c["release_90_to_10_ms"]) for c in cycles
-                if c["release_90_to_10_ms"] is not None]
-    if not cycles:
-        raise ValueError("no press/release cycles reached the minimum peak")
+    attacks = [
+        float(cycle["attack_10_to_90_ms"])
+        for cycle in cycles if cycle["attack_10_to_90_ms"] is not None
+    ]
+    releases = [
+        float(cycle["release_90_to_10_ms"])
+        for cycle in cycles if cycle["release_90_to_10_ms"] is not None
+    ]
+    opposite_rebounds = [
+        float(cycle["first_opposite_rebound_percent"])
+        for cycle in cycles if cycle["first_opposite_rebound_percent"] is not None
+    ]
+    opposite_times = [
+        float(cycle["first_opposite_rebound_peak_ms"])
+        for cycle in cycles if cycle["first_opposite_rebound_peak_ms"] is not None
+    ]
 
     return {
         "scenario": "press-release",
@@ -281,13 +382,22 @@ def analyze_press_release(samples: list[dict[str, float | int]],
         "cycles": cycles,
         "attack_10_to_90_ms": summarize_values(attacks),
         "release_90_to_10_ms": summarize_values(releases),
+        "first_opposite_rebound_percent": summarize_values(opposite_rebounds),
+        "first_opposite_rebound_peak_ms": summarize_values(opposite_times),
         "recommendations": {
-            "measured_attack_ms_p50": rounded(statistics.median(attacks) if attacks else None),
-            "measured_release_ms_p50": rounded(statistics.median(releases) if releases else None),
+            "measured_attack_ms_p50": rounded(
+                statistics.median(attacks) if attacks else None
+            ),
+            "measured_release_ms_p50": rounded(
+                statistics.median(releases) if releases else None
+            ),
         },
         "interpretation": (
-            "These are hand-motion timings observed through XInput, not USB endpoint latency. "
-            "Repeat many presses instead of tuning from one movement."
+            "Primary presses require a sustained high-radius hold so short spring "
+            "rebound lobes are not counted as new presses. Rebound amplitude includes "
+            "both the controller mechanism and how the thumb was released; repeat "
+            "hands-off and thumb-guided releases before modeling it. Timings are "
+            "Windows-observed XInput motion, not USB endpoint latency."
         ),
     }
 
