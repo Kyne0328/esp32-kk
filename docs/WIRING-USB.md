@@ -275,7 +275,7 @@ scripts\flash-win.ps1 COM<board_port> esp32s3 s3pad
 **Tap RESET after writing — this is not optional.** Measured twice on this board: the
 `Hard resetting via RTS pin` that esptool performs at the end **does not leave download mode**.
 The symptom is deceptive, because it looks like dead firmware: the console is silent,
-`VID_045E&PID_028E` never appears, and `VID_303A&PID_1001` sits there unchanged. One command
+`VID_3537&PID_1053` never appears, and `VID_303A&PID_1001` sits there unchanged. One command
 settles it — if `esptool --before no-reset flash-id` **succeeds**, the chip is in the bootloader
 and simply is not running the application:
 
@@ -397,12 +397,12 @@ In this order, because each step rules out a different class of problem.
 CP2102.
 
 ```
-USB XInput pad up: VID 0x045E PID 0x028E (Xbox 360 wired)
-XInput interface open: IN 0x81, OUT 0x01
+USB Cyclone 2 profile up: VID 0x3537 PID 0x1053 rev 0x0352
+XInput interface open: IN 0x82, OUT 0x02
 ```
 
 In Windows: `joy.cpl` should show a controller, and `Get-PnpDevice` the identifier
-`USB\VID_045E&PID_028E`. The pad will not move — there are no inputs yet, which is correct.
+`USB\VID_3537&PID_1053`. The pad will not move — there are no inputs yet, which is correct.
 
 **2. Proof that it really is XInput, with no game involved.** `scripts\xinput_rumble.py` calls
 XInput directly through `XInput1_4.dll`:
@@ -492,7 +492,7 @@ two logs read side by side, or `XInputGetState`, are what settle it.
 
 | What | Evidence |
 |---|---|
-| the pad is bound by XInput | `USB\VID_045E&PID_028E\08FEC93` → `Service=xusb22`, slot 0 `CONNECTED` |
+| the pad is bound by XInput | `USB\VID_3537&PID_1053\08FEC93` → `Service=xusb22`, slot 0 `CONNECTED` |
 | host → device path | three different `XInputSetState` pairs → three matching `rumble from host` |
 | USB host + hub + dongles | `usb ifaces 4 (kbd=1 mouse=1)`, `KBD report len=8`, `MOU report len=7` |
 | the UART link | `sent 19884 frames (dropped 0)` |
