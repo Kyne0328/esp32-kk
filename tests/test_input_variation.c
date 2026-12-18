@@ -19,6 +19,7 @@ static input_stick_variation_config_t base_config(void)
         .walk_max_percent = 45,
         .held_radius_drift_x100 = 0,
         .radius_variation_pace_ms = 650,
+        .turn_pull_in_percent = 0,
     };
 }
 
@@ -155,6 +156,104 @@ static void test_walk_toggle_resamples_radius_without_reopening_angle(void)
     assert(state.move_radius_percent >= 20.0f && state.move_radius_percent <= 45.0f);
 }
 
+static void test_opening_is_largest_early_then_settles(void)
+{
+    input_stick_variation_t state;
+    input_stick_variation_config_t config = base_config();
+    config.normal_min_percent = 100;
+    config.normal_max_percent = 100;
+    config.opening_variation_x100 = 1600;
+    input_stick_variation_init(&state, 0xfeedbeefu, 0);
+
+    float early = 0.0f;
+    for (int i = 1; i <= 10; ++i) {
+        int16_t x = 0;
+        int16_t y = -AXIS_MAX;
+        input_stick_variation_apply(&state, true, false, 0, -AXIS_MAX,
+                                    &config, (int64_t)i * 10000,
+                                    AXIS_MAX, &x, &y);
+        if (i == 10) early = fabsf(state.angle_deg);
+    }
+    assert(early > 0.1f);
+
+    for (int i = 11; i <= 90; ++i) {
+        int16_t x = 0;
+        int16_t y = -AXIS_MAX;
+        input_stick_variation_apply(&state, true, false, 0, -AXIS_MAX,
+                                    &config, (int64_t)i * 10000,
+                                    AXIS_MAX, &x, &y);
+    }
+    assert(fabsf(state.angle_deg) < early * 0.35f);
+}
+
+static void test_release_angle_decays_without_snap(void)
+{
+    input_stick_variation_t state;
+    input_stick_variation_config_t config = base_config();
+    config.normal_min_percent = 100;
+    config.normal_max_percent = 100;
+    config.opening_variation_x100 = 1200;
+    input_stick_variation_init(&state, 0x123456u, 0);
+
+    for (int i = 1; i <= 8; ++i) {
+        int16_t x = 0;
+        int16_t y = -AXIS_MAX;
+        input_stick_variation_apply(&state, true, false, 0, -AXIS_MAX,
+                                    &config, (int64_t)i * 10000,
+                                    AXIS_MAX, &x, &y);
+    }
+    const float before = state.angle_deg;
+    assert(fabsf(before) > 0.1f);
+
+    int16_t x = 0;
+    int16_t y = -24000;
+    input_stick_variation_apply(&state, true, false, 0, 0,
+                                &config, 90000, AXIS_MAX, &x, &y);
+    assert(fabsf(state.angle_deg) > 0.01f);
+    assert(fabsf(state.angle_deg) < fabsf(before));
+    assert(x != 0);
+
+    for (int i = 10; i <= 40; ++i) {
+        x = 0;
+        y = -12000;
+        input_stick_variation_apply(&state, true, false, 0, 0,
+                                    &config, (int64_t)i * 10000,
+                                    AXIS_MAX, &x, &y);
+    }
+    assert(fabsf(state.angle_deg) < 0.05f);
+
+    x = 0;
+    y = 0;
+    input_stick_variation_apply(&state, true, false, 0, 0,
+                                &config, 410000, AXIS_MAX, &x, &y);
+    assert(x == 0 && y == 0);
+}
+
+static void test_measured_turn_pull_in_is_deterministic(void)
+{
+    input_stick_variation_t state;
+    input_stick_variation_config_t config = base_config();
+    config.normal_min_percent = 100;
+    config.normal_max_percent = 100;
+    config.turn_pull_in_percent = 10;
+    input_stick_variation_init(&state, 0x777u, 0);
+
+    int16_t x = 0;
+    int16_t y = -AXIS_MAX;
+    input_stick_variation_apply(&state, true, false, AXIS_MAX, 0,
+                                &config, 1000, AXIS_MAX, &x, &y);
+    const float magnitude = magnitude_percent(x, y);
+    assert(state.turn_pull_in_percent > 9.9f);
+    assert(state.turn_pull_in_percent <= 10.0f);
+    assert(magnitude >= 89.8f && magnitude <= 90.2f);
+
+    x = 0;
+    y = -AXIS_MAX;
+    input_stick_variation_apply(&state, true, false, 0, AXIS_MAX,
+                                &config, 2000, AXIS_MAX, &x, &y);
+    assert(state.turn_pull_in_percent == 0.0f);
+}
+
 static void test_release_does_not_jump_outward(void)
 {
     input_stick_variation_t state;
@@ -209,6 +308,9 @@ int main(void)
     test_walk_radius_stays_in_range();
     test_held_radius_moves_smoothly_inside_bounds();
     test_walk_toggle_resamples_radius_without_reopening_angle();
+    test_opening_is_largest_early_then_settles();
+    test_release_angle_decays_without_snap();
+    test_measured_turn_pull_in_is_deterministic();
     test_release_does_not_jump_outward();
     test_angular_variation_preserves_requested_quadrant();
     puts("input variation tests passed");
