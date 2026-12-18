@@ -13,6 +13,7 @@ from analyze_stick_physics import (
     analyze_hold,
     analyze_idle,
     analyze_opening,
+    analyze_press_release,
     analyze_turn,
     extract_samples,
 )
@@ -24,7 +25,7 @@ def stick_xy(radius_percent: float, angle_deg: float) -> tuple[int, int]:
     radius = 32767.0 * radius_percent / 100.0
     radians = math.radians(angle_deg)
     x = int(round(math.sin(radians) * radius))
-    y = int(round(-math.cos(radians) * radius))
+    y = int(round(math.cos(radians) * radius))
     return x, y
 
 
@@ -108,6 +109,40 @@ class StickPhysicsAnalyzerTests(unittest.TestCase):
             self.assertGreater(report["opening_peak_error_deg"]["p50"], 7.0)
             self.assertLess(report["opening_peak_error_deg"]["p50"], 9.0)
             self.assertIsNotNone(report["recommendations"]["wasd_settle_ms_p50"])
+
+    def test_press_release_does_not_count_rebound_as_new_press(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "press-release.csv"
+            points = []
+            time_ns = 0
+
+            def add(radius, angle=0.0, repeats=1):
+                nonlocal time_ns
+                for _ in range(repeats):
+                    x, y = stick_xy(radius, angle)
+                    points.append((time_ns, x, y))
+                    time_ns += 10_000_000
+
+            add(0, repeats=20)
+            for radius in (10, 30, 55, 75, 92, 100):
+                add(radius)
+            add(100, repeats=40)
+            for radius in (85, 60, 30, 8):
+                add(radius)
+            # Underdamped release: cross center, rebound opposite, then return.
+            for radius in (20, 45, 65, 50, 25):
+                add(radius, 180.0)
+            for radius in (8, 18, 10, 3):
+                add(radius, 0.0)
+            add(0, repeats=30)
+
+            write_trace(path, points)
+            report = analyze_press_release(extract_samples(read_trace(path)))
+            self.assertEqual(report["cycle_count"], 1)
+            self.assertGreater(report["first_opposite_rebound_percent"]["p50"], 60.0)
+            self.assertLess(report["first_opposite_rebound_percent"]["p50"], 70.0)
+            self.assertIsNotNone(report["recommendations"]["measured_attack_ms_p50"])
+            self.assertIsNotNone(report["recommendations"]["measured_release_ms_p50"])
 
     def test_turn_pull_in_recommendation(self):
         with tempfile.TemporaryDirectory() as directory:
