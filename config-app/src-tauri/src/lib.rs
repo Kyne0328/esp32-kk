@@ -881,15 +881,15 @@ async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Re
             } else {
                 Ok(())
             };
-        let restore_radial =
-            if let (Some(ch), Some(data)) = (&connection.radial, &previous_radial) {
-                connection
-                    .peripheral
-                    .write(ch, data, WriteType::WithResponse)
-                    .await
-            } else {
-                Ok(())
-            };
+        let restore_radial = if let (Some(ch), Some(data)) = (&connection.radial, &previous_radial)
+        {
+            connection
+                .peripheral
+                .write(ch, data, WriteType::WithResponse)
+                .await
+        } else {
+            Ok(())
+        };
         if restore_settings.is_err()
             || restore_bindings.is_err()
             || restore_motion.is_err()
