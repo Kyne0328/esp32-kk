@@ -258,14 +258,9 @@ menu "HID bridge (application configuration)"
         depends on !APP_ENABLE_GAMEPAD
         default n
         help
-            Presents an Xbox 360 wired controller (VID 0x045E, PID 0x028E) over USB, which is
-            what makes Windows load its XInput driver. Read off this machine's
-            C:\Windows\INF\xusb22.inf, the match is on VID/PID alone.
-
-            NOT the same trick as the BLE profile. xinputhid.inf, which binds our BLE pad,
-            has zero USB entries - so a USB HID device with PID 0x0B13 gets the generic
-            driver instead. USB XInput is a vendor-specific interface with two interrupt
-            endpoints and no report descriptor at all.
+            Presents the captured wired GameSir Cyclone 2 identity (VID 0x3537, PID 0x1053,
+            bcdDevice 0x0352). Interface 0 is the FF/5D/01 XUSB function Windows binds through
+            xusb22; interface 1 is the Cyclone's auxiliary HID function.
 
             Mutually exclusive with APP_ENABLE_GAMEPAD: one pad transport at a time. The
             build stops with an #error if both are on.
@@ -320,16 +315,13 @@ menu "HID bridge (application configuration)"
         int "USB pad: IN endpoint polling interval [ms]"
         depends on APP_USB_PAD
         range 1 8
-        default 4
+        default 1
         help
-            How often the host asks the pad for a report. 4 ms (250 Hz) is what a real Xbox 360
-            wired controller declares, and it is the default because the rest of the descriptor
-            is copied from that controller byte for byte.
-
-            SETTING 1 BREAKS THAT BYTE-FOR-BYTE MATCH. It is safe as far as driver binding goes -
-            xusb22.inf matches on VID/PID alone and never looks at the descriptor - but it is a
-            structural deviation from the device we impersonate, and scripts/check_xinput_
-            descriptor.py will report it rather than pass silently.
+            The captured wired Cyclone 2 declares a 1 ms XInput IN interval, so 1 ms is the
+            fidelity default as well as the lowest legal Full Speed interrupt interval.
+            Changing this value intentionally makes the USB descriptor differ from the captured
+            controller and scripts/check_xinput_descriptor.py will reject the default s3pad build
+            if that exact profile no longer appears in the image.
 
             1 ms is the floor for a Full Speed interrupt endpoint, and the ESP32-S3's USB-OTG is
             Full Speed only, so 1 kHz is both the target and the ceiling here; the 8 kHz that
