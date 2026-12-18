@@ -1,7 +1,8 @@
 # VARIANT: USB pad chip of the S3+S3 USB bridge.
 #
-# This chip is a USB DEVICE: it presents an Xbox 360 wired controller to the PC and gets its
-# input state from the other S3 over UART. BLE is used only for the configuration app.
+# This chip is a USB DEVICE: it presents the captured wired GameSir Cyclone 2 XInput identity
+# (3537:1053, rev 0352) to the PC and gets its input state from the other S3 over UART.
+# BLE is used only for the configuration app.
 #
 # Use with:  scripts\build-native-win.bat esp32s3 s3pad
 #            scripts\flash-win.bat COM<n> esp32s3 s3pad
@@ -48,28 +49,18 @@ CONFIG_ESP_CONSOLE_UART_DEFAULT=y
 CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 
 # --- TinyUSB -----------------------------------------------------------------------------
-# The XInput identity registers its own class driver through TinyUSB's usbd_app_driver_get_cb()
-# hook and supplies the whole configuration descriptor itself, so no built-in class is needed
-# for it. HID_COUNT is 1 for the PASSTHROUGH identity: that one is an ordinary HID keyboard plus
-# mouse (two report IDs on one interface) and uses TinyUSB's own HID class driver. In pad mode
-# the configuration descriptor declares no HID interface, so that driver simply never matches.
+# The Cyclone identity registers a custom XUSB class driver for interface 0 and also declares
+# one ordinary HID interface (interface 1), so HID_COUNT=1 is used in normal pad mode too.
+# The same HID instance is reused by the alternate passthrough identity.
 CONFIG_TINYUSB_CDC_ENABLED=n
 CONFIG_TINYUSB_MSC_ENABLED=n
 CONFIG_TINYUSB_HID_COUNT=1
 CONFIG_TINYUSB_MIDI_COUNT=0
 CONFIG_TINYUSB_VENDOR_COUNT=0
 
-# Report rate and endpoint interval, both MEASURED rather than guessed - see AGENTS.md 4.40.
-#
-# The endpoint at 1 ms deviates from the real Xbox 360 pad's 4 ms, which is the one field where
-# this descriptor is no longer byte-for-byte. It is safe: xusb22.inf matches on VID/PID alone and
-# never reads the descriptor, verified on hardware (driver bound, slot 0, 997 Hz through it).
-#
-# What each part buys, measured from the PC with scripts/xinput_rumble.py --rate:
-#   transport ceiling, with a forced change every tick   997 Hz
-#   with real mouse input                                466 Hz
-#   the same input at 4 ms / 250 Hz                       243 Hz
-# and worst-case added latency drops from ~8 ms (4 ms task + 4 ms poll) to ~2 ms.
+# Report rate and endpoint interval. The owner's Cyclone 2 capture declares 1 ms on the
+# XInput IN endpoint and the auxiliary HID IN endpoint, so the existing 1 kHz mapper/task rate
+# now matches the selected physical identity instead of intentionally deviating from it.
 CONFIG_APP_REPORT_RATE_HZ=1000
 CONFIG_APP_XINPUT_EP_INTERVAL_MS=1
 
