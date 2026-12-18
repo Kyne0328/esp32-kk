@@ -176,7 +176,7 @@ def analyze_stick(rows: list[dict[str, int | None]], xkey: str, ykey: str) -> di
 
     radial_velocity: list[float] = []
     angular_velocity: list[float] = []
-    vector_speed: list[float] = []
+    vector_velocity: list[tuple[float, float]] = []
     velocity_times: list[float] = []
     previous = None
     for sample in samples:
@@ -188,9 +188,9 @@ def analyze_stick(rows: list[dict[str, int | None]], xkey: str, ykey: str) -> di
             previous = sample
             continue
         radial_velocity.append((sample["radius"] - previous["radius"]) / dt)
-        dx = (sample["x"] - previous["x"]) / AXIS_MAX
-        dy = (sample["y"] - previous["y"]) / AXIS_MAX
-        vector_speed.append(math.hypot(dx, dy) / dt)
+        vx = ((sample["x"] - previous["x"]) / AXIS_MAX) / dt
+        vy = ((sample["y"] - previous["y"]) / AXIS_MAX) / dt
+        vector_velocity.append((vx, vy))
         velocity_times.append(dt)
         if (
             sample["radius"] >= 5.0
@@ -203,20 +203,31 @@ def analyze_stick(rows: list[dict[str, int | None]], xkey: str, ykey: str) -> di
             )
         previous = sample
 
-    vector_acceleration: list[float] = []
-    for i in range(1, len(vector_speed)):
+    vector_speed = [math.hypot(vx, vy) for vx, vy in vector_velocity]
+
+    acceleration_vectors: list[tuple[float, float]] = []
+    acceleration_times: list[float] = []
+    for i in range(1, len(vector_velocity)):
         dt = (velocity_times[i] + velocity_times[i - 1]) / 2.0
         if dt > 0:
-            vector_acceleration.append((vector_speed[i] - vector_speed[i - 1]) / dt)
+            acceleration_vectors.append((
+                (vector_velocity[i][0] - vector_velocity[i - 1][0]) / dt,
+                (vector_velocity[i][1] - vector_velocity[i - 1][1]) / dt,
+            ))
+            acceleration_times.append(dt)
+    vector_acceleration = [
+        math.hypot(ax, ay) for ax, ay in acceleration_vectors
+    ]
 
-    vector_jerk: list[float] = []
-    for i in range(1, len(vector_acceleration)):
-        if i < len(velocity_times):
-            dt = (velocity_times[i] + velocity_times[i - 1]) / 2.0
-            if dt > 0:
-                vector_jerk.append(
-                    (vector_acceleration[i] - vector_acceleration[i - 1]) / dt
-                )
+    jerk_vectors: list[tuple[float, float]] = []
+    for i in range(1, len(acceleration_vectors)):
+        dt = (acceleration_times[i] + acceleration_times[i - 1]) / 2.0
+        if dt > 0:
+            jerk_vectors.append((
+                (acceleration_vectors[i][0] - acceleration_vectors[i - 1][0]) / dt,
+                (acceleration_vectors[i][1] - acceleration_vectors[i - 1][1]) / dt,
+            ))
+    vector_jerk = [math.hypot(jx, jy) for jx, jy in jerk_vectors]
 
     reversals = {}
     for key in ("x", "y"):
@@ -299,6 +310,10 @@ def analyze_stick(rows: list[dict[str, int | None]], xkey: str, ykey: str) -> di
         "_radius_hist": histogram(radii, 0.0, 105.0, 21),
         "_angle_hist": histogram(active_angles, 0.0, 360.0, 36),
         "_radii": radii,
+        "_speed_hist": histogram(vector_speed, 0.0, max(20.0, percentile(vector_speed, 0.99) or 20.0), 32),
+        "_accel_hist": histogram(vector_acceleration, 0.0, max(100.0, percentile(vector_acceleration, 0.99) or 100.0), 32),
+        "_speeds": vector_speed,
+        "_accelerations": vector_acceleration,
     }
 
 
@@ -318,6 +333,10 @@ def public_report(report: dict) -> dict:
         result[stick].pop("_radius_hist", None)
         result[stick].pop("_angle_hist", None)
         result[stick].pop("_radii", None)
+        result[stick].pop("_speed_hist", None)
+        result[stick].pop("_accel_hist", None)
+        result[stick].pop("_speeds", None)
+        result[stick].pop("_accelerations", None)
     return result
 
 
@@ -335,6 +354,12 @@ def compare(left: dict, right: dict) -> dict:
             ),
             "radius_wasserstein_percent": round(
                 wasserstein_quantile(a["_radii"], b["_radii"]), 4
+            ),
+            "speed_wasserstein_full_stick_s": round(
+                wasserstein_quantile(a["_speeds"], b["_speeds"]), 4
+            ),
+            "acceleration_wasserstein_full_stick_s2": round(
+                wasserstein_quantile(a["_accelerations"], b["_accelerations"]), 4
             ),
             "eight_spoke_5deg_difference": round(
                 b["eight_spoke_concentration"]["5"]
