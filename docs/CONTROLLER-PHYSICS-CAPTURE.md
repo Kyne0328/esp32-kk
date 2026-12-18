@@ -93,7 +93,17 @@ Useful fields:
 - `measured_attack_ms_p50`
 - `measured_release_ms_p50`
 
-These include your thumb motion and XInput observation. They are not controller USB latency.
+Run the same CSV through the opening-angle analyzer too:
+
+```powershell
+py scripts/analyze_stick_physics.py captures/cyclone2/press-release.csv --scenario opening --output captures/cyclone2/opening.json
+```
+
+That report measures the early heading error relative to each press's later steady heading and
+returns `wasd_opening_variation_x100_p90` plus `wasd_settle_ms_p50`.
+
+These timings and angles include your thumb motion and XInput observation. They are not
+controller USB latency or direct sensor measurements.
 
 ### 5. Outer sweep / gate shape
 
@@ -158,6 +168,7 @@ The most useful files are the generated JSON reports:
 - `run-holds.json`
 - `walk-holds.json`
 - `press-release.json`
+- `opening.json`
 - `outer-sweep.json`
 - `turns.json`
 
