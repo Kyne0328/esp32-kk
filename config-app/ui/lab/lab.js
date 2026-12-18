@@ -7,7 +7,7 @@ const keyboard=new Set(), pointerKeys=new Map(), demoKeys=new Set();
 const allKeys=['w','a','s','d','alt','space','shift','control','e','q','r','f','tab','escape'];
 const controls=['attack','turn','release','ease','swing','settle','wander','tempo'];
 const motionControls=new Set(['attack','turn','release','ease']);
-const presets={snappy:[35,65,55,65,5.5,550,0.35,550],balanced:[90,160,125,85,9,900,0.8,750],soft:[170,245,220,100,12,1300,1.3,1050],reset:[90,160,125,85,9,900,0.8,750]};
+const presets={snappy:[80,70,8,90,5,200,0.4,600],balanced:[110,90,10,100,6.5,200,0.8,750],soft:[140,120,20,100,8,300,1.0,900],reset:[110,90,10,100,6.5,200,0.8,750]};
 let mode='smooth', model='arc', from={x:0,y:0}, to={x:0,y:0}, current={x:0,y:0}, begun=performance.now(), duration=0;
 let walkToggled=false;
 const phys={angle:0,angularVelocity:0,radius:0,radialVelocity:0,reversal:false};
@@ -162,7 +162,9 @@ function radialBounds(walk){
 }
 function sampleRadius(walk,resetCurrent=false){
   const [low,high]=radialBounds(walk);
-  variation.radiusBase=low+(high-low)*random01();
+  variation.radiusBase=walk
+    ? clamp(value('walk-percent')/100,low,high)
+    : high;
   if(resetCurrent||!variation.activeLast)variation.radius=variation.radiusBase;
   variation.radiusGoal=0;
   variation.nextRadiusGoalAt=0;
@@ -250,10 +252,10 @@ function displayVariation(now,base){
    const walk=walkToggled||activeKeys().has('alt');
    const [low,high]=radialBounds(walk);
    const radialDrift=value('radius-wander')/100;
-   if(radialDrift>0&&(variation.nextRadiusGoalAt===0||now>=variation.nextRadiusGoalAt)){
+   if(walk&&radialDrift>0&&(variation.nextRadiusGoalAt===0||now>=variation.nextRadiusGoalAt)){
      variation.radiusGoal=(random01()*2-1)*radialDrift;
      variation.nextRadiusGoalAt=now+value('radius-tempo');
-   }else if(radialDrift===0){
+   }else if(!walk||radialDrift===0){
      variation.radiusGoal=0;
      variation.nextRadiusGoalAt=0;
    }
@@ -429,7 +431,12 @@ for(const id of ['rotation-rate','spring-response','radial-speed','walk-percent'
  $(id).addEventListener('input',()=>{
    const n=value(id);
    $(id+'out').textContent=id==='rotation-rate'?n+'°/s':id==='spring-response'?n+' ms':id==='radial-speed'?n.toFixed(1)+'×/s':n+'%';
-   if(id==='walk-percent')retarget(performance.now());
+   if(id==='walk-percent'){
+     const baseline=clamp(n,value('walk-min'),value('walk-max'));
+     if(baseline!==n){$(id).value=baseline;$(id+'out').textContent=baseline+'%';}
+     if(len(to)>.006)sampleRadius(walkToggled||activeKeys().has('alt'),false);
+     retarget(performance.now());
+   }
  });
 }
 function bindRadialPair(minId,maxId){
@@ -441,9 +448,16 @@ function bindRadialPair(minId,maxId){
    }
    $(minId+'out').textContent=min+'%';
    $(maxId+'out').textContent=max+'%';
+   if(minId==='walk-min'){
+     const baseline=clamp(value('walk-percent'),min,max);
+     $('walk-percent').value=baseline;
+     $('walk-percentout').textContent=baseline+'%';
+   }
    const walk=walkToggled||activeKeys().has('alt');
    const [low,high]=radialBounds(walk);
-   variation.radiusBase=clamp(variation.radiusBase,low,high);
+   variation.radiusBase=walk
+     ? clamp(value('walk-percent')/100,low,high)
+     : high;
    variation.radius=clamp(variation.radius,low,high);
  };
  $(minId).addEventListener('input',()=>sync(true));
@@ -510,7 +524,7 @@ function paintHistory(){const {w,h,dpr}=resize(graph);gctx.setTransform(dpr,0,0,
 function paintReadout(){
  const a=len(shown);$('deflection').textContent=Math.round(a*100)+'%';
  $('output-xy').textContent=(shown.x>=0?'+':'')+shown.x.toFixed(3)+' / '+(shown.y>=0?'+':'')+shown.y.toFixed(3);
- $('target-strength').textContent=Math.round(len(to)*100)+'%';
+ $('target-strength').textContent=Math.round((mode==='smooth'&&len(to)>.005?variation.radiusBase:len(to))*100)+'%';
  const difference=len(to)<.005||a<.005?null:Math.acos(clamp((shown.x*to.x+shown.y*to.y)/(a*len(to)),-1,1))*180/Math.PI;
  $('angle-error').textContent=difference===null?'—':difference.toFixed(2)+'°';
  $('motion-phase').textContent=len(to)<.005?(a<.006?'Centered':'Returning'):(a<.02?'Pressing':phys.reversal&&model==='physics'?'Reversing':a<len(to)-.04?'Pressing':difference!==null&&difference>2?'Turning':'Holding');
