@@ -9,7 +9,7 @@ the **18-pin side header**, so the pins have to be chosen and stated explicitly.
 [`../README.md`](../README.md).*
 
 ```
-keyboard 2.4 GHz dongle ─┐                                    ┌─ Xbox 360 pad (XInput) ─→ PC
+keyboard 2.4 GHz dongle ─┐                                    ┌─ Cyclone 2 XInput ─→ PC
                          ├─→ powered hub ─→ [A] ──UART──→ [B] ┘
 mouse 2.4 GHz dongle ────┘                 s3input      s3pad
 ```
