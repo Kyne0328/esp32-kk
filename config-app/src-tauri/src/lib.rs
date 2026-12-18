@@ -605,12 +605,22 @@ async fn read_profile(index: u8, state: State<'_, AppState>) -> Result<ProfileCo
         None
     };
     let variation = if let Some(ch) = &connection.variation {
-        Some(connection.peripheral.read(ch).await
-            .map_err(|err| format!("cannot read motion variation settings: {err}"))?)
+        Some(
+            connection
+                .peripheral
+                .read(ch)
+                .await
+                .map_err(|err| format!("cannot read motion variation settings: {err}"))?,
+        )
     } else {
         None
     };
-    decode_profile(&settings, &bindings, motion.as_deref(), variation.as_deref())
+    decode_profile(
+        &settings,
+        &bindings,
+        motion.as_deref(),
+        variation.as_deref(),
+    )
 }
 
 #[tauri::command]
@@ -638,17 +648,35 @@ async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Re
         .await
         .map_err(|err| format!("cannot snapshot profile bindings: {err}"))?;
     let previous_motion = if let Some(ch) = &connection.motion {
-        Some(connection.peripheral.read(ch).await
-            .map_err(|err| format!("cannot snapshot steering values: {err}"))?)
-    } else { None };
+        Some(
+            connection
+                .peripheral
+                .read(ch)
+                .await
+                .map_err(|err| format!("cannot snapshot steering values: {err}"))?,
+        )
+    } else {
+        None
+    };
     let previous_variation = if let Some(ch) = &connection.variation {
-        Some(connection.peripheral.read(ch).await
-            .map_err(|err| format!("cannot snapshot variation values: {err}"))?)
-    } else { None };
+        Some(
+            connection
+                .peripheral
+                .read(ch)
+                .await
+                .map_err(|err| format!("cannot snapshot variation values: {err}"))?,
+        )
+    } else {
+        None
+    };
     if previous_settings.len() != settings.len()
         || previous_bindings.len() != bindings.len()
-        || previous_motion.as_ref().is_some_and(|data| data.len() != motion.len())
-        || previous_variation.as_ref().is_some_and(|data| data.len() != variation.len())
+        || previous_motion
+            .as_ref()
+            .is_some_and(|data| data.len() != motion.len())
+        || previous_variation
+            .as_ref()
+            .is_some_and(|data| data.len() != variation.len())
     {
         return Err("bridge profile schema differs from desktop app".to_string());
     }
@@ -665,11 +693,17 @@ async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Re
             .await
             .map_err(|err| format!("cannot update profile mappings: {err}"))?;
         if let Some(ch) = &connection.motion {
-            connection.peripheral.write(ch, &motion, WriteType::WithResponse).await
+            connection
+                .peripheral
+                .write(ch, &motion, WriteType::WithResponse)
+                .await
                 .map_err(|err| format!("cannot update steering values: {err}"))?;
         }
         if let Some(ch) = &connection.variation {
-            connection.peripheral.write(ch, &variation, WriteType::WithResponse).await
+            connection
+                .peripheral
+                .write(ch, &variation, WriteType::WithResponse)
+                .await
                 .map_err(|err| format!("cannot update variation values: {err}"))?;
         }
         let stored_settings = connection
@@ -683,17 +717,35 @@ async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Re
             .await
             .map_err(|err| format!("cannot verify profile mappings: {err}"))?;
         let stored_motion = if let Some(ch) = &connection.motion {
-            Some(connection.peripheral.read(ch).await
-                .map_err(|err| format!("cannot verify steering values: {err}"))?)
-        } else { None };
+            Some(
+                connection
+                    .peripheral
+                    .read(ch)
+                    .await
+                    .map_err(|err| format!("cannot verify steering values: {err}"))?,
+            )
+        } else {
+            None
+        };
         let stored_variation = if let Some(ch) = &connection.variation {
-            Some(connection.peripheral.read(ch).await
-                .map_err(|err| format!("cannot verify variation values: {err}"))?)
-        } else { None };
+            Some(
+                connection
+                    .peripheral
+                    .read(ch)
+                    .await
+                    .map_err(|err| format!("cannot verify variation values: {err}"))?,
+            )
+        } else {
+            None
+        };
         if stored_settings != settings
             || stored_bindings != bindings
-            || stored_motion.as_deref().is_some_and(|data| data != motion.as_slice())
-            || stored_variation.as_deref().is_some_and(|data| data != variation.as_slice())
+            || stored_motion
+                .as_deref()
+                .is_some_and(|data| data != motion.as_slice())
+            || stored_variation
+                .as_deref()
+                .is_some_and(|data| data != variation.as_slice())
         {
             return Err("bridge returned different values after profile update".to_string());
         }
@@ -729,11 +781,20 @@ async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Re
         } else {
             Ok(())
         };
-        let restore_variation = if let (Some(ch), Some(data)) = (&connection.variation, &previous_variation) {
-            connection.peripheral.write(ch, data, WriteType::WithResponse).await
-        } else { Ok(()) };
-        if restore_settings.is_err() || restore_bindings.is_err() || restore_motion.is_err()
-            || restore_variation.is_err() {
+        let restore_variation =
+            if let (Some(ch), Some(data)) = (&connection.variation, &previous_variation) {
+                connection
+                    .peripheral
+                    .write(ch, data, WriteType::WithResponse)
+                    .await
+            } else {
+                Ok(())
+            };
+        if restore_settings.is_err()
+            || restore_bindings.is_err()
+            || restore_motion.is_err()
+            || restore_variation.is_err()
+        {
             return Err(format!(
                 "{reason}; rollback failed, reconnect and verify the profile"
             ));
