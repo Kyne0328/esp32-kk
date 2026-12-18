@@ -304,7 +304,7 @@
     $("wasd-ease").value = p.wasd_ease_percent ?? 100;
     $("rotation-rate").value = p.wasd_rotation_dps ?? 540;
     $("spring-response").value = p.wasd_spring_response_ms ?? 90;
-    $("radial-speed").value = p.wasd_radial_speed_x100 ?? 600;
+    $("radial-speed").value = p.wasd_radial_speed_x100 ?? 1200;
     $("opening-variation").value = p.wasd_opening_variation_x100 ?? 650;
     $("variation-settle").value = p.wasd_settle_ms ?? 200;
     $("held-drift").value = p.wasd_held_drift_x100 ?? 0;
