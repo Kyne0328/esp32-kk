@@ -11,7 +11,7 @@ extern "C" {
 
 #define BRIDGE_PROFILE_COUNT 3
 #define BRIDGE_BINDING_COUNT 14
-#define BRIDGE_PROFILE_VERSION 5
+#define BRIDGE_PROFILE_VERSION 6
 
 typedef enum {
     BRIDGE_BIND_KEY = 1,
@@ -54,11 +54,19 @@ typedef struct {
     uint16_t wasd_spring_response_ms;
     uint16_t wasd_radial_speed_x100; /* units of full stick per second x100 */
 
-    /* Protocol v3 motion variation. Angles are stored in hundredths of a degree. */
+    /* Protocol v3 angular variation. Angles are stored in hundredths of a degree. */
     uint16_t wasd_opening_variation_x100; /* 0..1600 = 0.00..16.00 degrees */
     uint16_t wasd_settle_ms;              /* opening variation decay */
     uint16_t wasd_held_drift_x100;        /* 0..250 = 0.00..2.50 degrees */
     uint16_t wasd_variation_pace_ms;      /* interval between held-drift goals */
+
+    /* Protocol v4 radial variation. Percent drift is stored in hundredths of a percent. */
+    uint8_t wasd_normal_min_percent;       /* running range lower bound */
+    uint8_t wasd_normal_max_percent;       /* running range upper bound */
+    uint8_t wasd_walk_min_percent;         /* Left-Alt range lower bound */
+    uint8_t wasd_walk_max_percent;         /* Left-Alt range upper bound */
+    uint16_t wasd_held_radius_drift_x100;  /* +/- percentage points x100 */
+    uint16_t wasd_radius_variation_pace_ms;/* interval between held-radius goals */
 } bridge_profile_t;
 
 esp_err_t bridge_profiles_init(void);
