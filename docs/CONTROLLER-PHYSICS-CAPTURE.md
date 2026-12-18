@@ -92,6 +92,12 @@ Useful fields:
 
 - `measured_attack_ms_p50`
 - `measured_release_ms_p50`
+- `first_opposite_rebound_percent`
+- `first_opposite_rebound_peak_ms`
+
+The analyzer requires a sustained high-radius hold for a primary press. Short
+opposite-side spring/rebound lobes after release are reported separately instead
+of being counted as new presses.
 
 Run the same CSV through the opening-angle analyzer too:
 
@@ -104,6 +110,12 @@ returns `wasd_opening_variation_x100_p90` plus `wasd_settle_ms_p50`.
 
 These timings and angles include your thumb motion and XInput observation. They are not
 controller USB latency or direct sensor measurements.
+
+If the rebound fields are large, do a second press/release capture where you deliberately
+remove your thumb cleanly at release, then another where you keep normal light thumb contact.
+A rebound that appears consistently in both sessions is stronger evidence of the controller's
+spring/mechanical response. A rebound that changes sharply with thumb contact should be treated
+as user/controller interaction rather than a fixed controller constant.
 
 ### 5. Outer sweep / gate shape
 
