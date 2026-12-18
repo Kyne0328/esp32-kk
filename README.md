@@ -43,8 +43,9 @@ This repository starts from the verified bridge above and adds a tunable input e
 changing the USB/BLE transport architecture:
 
 - **WASD analog shaping:** the default FPS profile uses a time-based smoothstep transition with
-  **20 ms attack** and **10 ms release**, circular diagonal normalization, clean zero at release,
-  continuous mid-transition retargeting, and an optional Left-Alt walk magnitude.
+  a measured **110 ms attack** and configurable release, circular diagonal normalization, clean
+  zero at release, continuous mid-transition retargeting, **100% normal held radius**, and a
+  configurable Left-Alt walk baseline with small held radial drift.
 - **Mouse shaping:** configurable EMA duration, radial soft-center response curve, circular
   clamping, and smoothly blended right-mouse-button ADS sensitivity.
 - **Mappings:** Mouse 1-5 and the existing keyboard controls can be assigned to gamepad buttons
