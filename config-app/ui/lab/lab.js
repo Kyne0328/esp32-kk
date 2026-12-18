@@ -6,7 +6,6 @@ const graph=$('history'), gctx=graph.getContext('2d');
 const keyboard=new Set(), pointerKeys=new Map(), demoKeys=new Set();
 const allKeys=['w','a','s','d','alt','space','shift','control','e','q','r','f','tab','escape'];
 const controls=['attack','turn','release','ease','swing','settle','wander','tempo'];
-const radialControls=['run-min','run-max','walk-min','walk-max','radius-wander','radius-tempo'];
 const motionControls=new Set(['attack','turn','release','ease']);
 const presets={snappy:[35,65,55,65,5.5,550,0.35,550],balanced:[90,160,125,85,9,900,0.8,750],soft:[170,245,220,100,12,1300,1.3,1050],reset:[90,160,125,85,9,900,0.8,750]};
 let mode='smooth', model='arc', from={x:0,y:0}, to={x:0,y:0}, current={x:0,y:0}, begun=performance.now(), duration=0;
@@ -524,8 +523,8 @@ function paintReadout(){
 function frame(now){const frameMs=clamp(now-last,0,50);demoFrame(now);current=nominalMotion(now,frameMs);shown=keepRequestedHemisphere(displayVariation(now,current),to);updateMouseFrame(frameMs,now);last=now;
  if(now-historyTick>=20){history.push({x:round(shown.x),y:round(shown.y)});if(history.length>150)history.shift();historyTick=now;}
  paintStick(now);paintAim(now);paintHistory();paintReadout();requestAnimationFrame(frame);}
-// Integration with the desktop shell. These messages only transfer local
-// tuning values; no browser input or synthetic variation is sent to a device.
+// Integration with the desktop shell. Only supported tuning fields are
+// transferred; browser keyboard/mouse/pointer input itself never leaves the lab.
 const supportedTuning = {
   attack: "wasd_attack_ms",
   release: "wasd_release_ms",
@@ -575,8 +574,8 @@ window.addEventListener("message", event => {
                               window.location.origin);
   }
 });
-// Local-only variation preferences survive app restarts; these values never
-// appear in BLE settings or firmware profiles.
+// Offline preview preferences survive app restarts. When a bridge profile is
+// loaded, device-backed values replace the matching preview controls.
 const previewPreferenceIds = ["swing", "settle", "wander", "tempo",
   "run-min", "run-max", "walk-min", "walk-max", "radius-wander", "radius-tempo"];
 const previewStorageKey = "kbm-input-lab-preview-v1";
