@@ -71,6 +71,8 @@ cc -std=c11 -Wall -Wextra -Werror -I"$root/firmware/main" \
 rm -f "$out"
 
 python3 -m py_compile "$root/scripts/capture_xinput.py" "$root/scripts/compare_input_traces.py" \
-  "$root/scripts/analyze_stick_physics.py" "$root/scripts/calibrate_input.py"
+  "$root/scripts/analyze_stick_physics.py" "$root/scripts/analyze_gameplay_statistics.py" \
+  "$root/scripts/calibrate_input.py"
 python3 -m unittest discover -s "$root/tests" -p 'test_*analyzer.py' -v
+python3 -m unittest discover -s "$root/tests" -p 'test_gameplay_statistics.py' -v
 python3 -m unittest discover -s "$root/tests" -p 'test_calibrate_input.py' -v
