@@ -58,8 +58,8 @@
     $("live-state").textContent = message;
   }
 
-  // Input Lab runs in an isolated, same-origin iframe. Preview-only controls
-  // never feed artificial stick variation into the device report path.
+  // Input Lab runs in an isolated, same-origin iframe. Only explicitly mapped
+  // device-backed fields are copied from the preview into a connected bridge.
   function labSend(type, profile = null) {
     const frame = $("lab-frame");
     if (!frame?.contentWindow) return;
@@ -107,6 +107,14 @@
           wasd_settle_ms: "variation-settle",
           wasd_held_drift_x100: "held-drift",
           wasd_variation_pace_ms: "variation-pace"
+        } : {}),
+        ...(state.info?.protocol_version >= 4 ? {
+          wasd_normal_min_percent: "normal-min-radius",
+          wasd_normal_max_percent: "normal-max-radius",
+          wasd_walk_min_percent: "walk-min-radius",
+          wasd_walk_max_percent: "walk-max-radius",
+          wasd_held_radius_drift_x100: "held-radius-drift",
+          wasd_radius_variation_pace_ms: "radial-variation-pace"
         } : {})
       };
       for (const [field, id] of Object.entries(fields)) {
