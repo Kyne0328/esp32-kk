@@ -150,7 +150,7 @@
                 <option value="1">Spring + speed limit</option>
               </select>
             </div>
-            <p class="field-hint">Timed arc follows a fixed transition duration; spring steering uses speed limits and continuous response. Both preserve WASD intent without injecting random motion.</p>
+            <p class="field-hint">Timed arc follows a fixed transition duration; spring steering uses speed limits and continuous response. A separate bounded variation layer can add per-move opening and small held drift.</p>
             <div id="arc-tuning" class="tuning-stack">
               <label class="control-row" for="wasd-turn"><span><strong>Turn duration</strong><small>W → W+D, diagonal to cardinal</small></span><output id="wasd-turn-value" for="wasd-turn">90 ms</output></label>
               <input class="range motion-v2" id="wasd-turn" type="range" min="0" max="320" step="5" value="90" disabled />
@@ -165,7 +165,18 @@
               <label class="control-row" for="radial-speed"><span><strong>Maximum radial speed</strong><small>Outward and return speed</small></span><output id="radial-speed-value" for="radial-speed">6.0×/s</output></label>
               <input class="range motion-v2" id="radial-speed" type="range" min="100" max="1200" step="50" value="600" disabled />
             </div>
-            <p class="field-hint">Motion options require updated firmware. Changing them updates the active profile through the encrypted BLE settings channel.</p>
+            <div class="tuning-stack variation-tuning">
+              <div class="panel-heading"><div><span class="panel-kicker">Motion variation · BLE protocol v3</span><h3>Per-move variation</h3></div><span id="variation-support" class="field-hint">Connect a compatible bridge</span></div>
+              <label class="control-row" for="opening-variation"><span><strong>Opening variation</strong><small>Fresh angular offset on each new direction</small></span><output id="opening-variation-value">9.00°</output></label>
+              <input class="range variation-v3" id="opening-variation" type="range" min="0" max="1600" step="50" value="900" disabled />
+              <label class="control-row" for="variation-settle"><span><strong>Settling</strong><small>How gradually the opening offset fades toward target</small></span><output id="variation-settle-value">900 ms</output></label>
+              <input class="range variation-v3" id="variation-settle" type="range" min="200" max="2000" step="50" value="900" disabled />
+              <label class="control-row" for="held-drift"><span><strong>Ongoing drift</strong><small>Small angular variation while held</small></span><output id="held-drift-value">0.80°</output></label>
+              <input class="range variation-v3" id="held-drift" type="range" min="0" max="250" step="5" value="80" disabled />
+              <label class="control-row" for="variation-pace"><span><strong>Variation pace</strong><small>Time between smooth held-drift goals</small></span><output id="variation-pace-value">750 ms</output></label>
+              <input class="range variation-v3" id="variation-pace" type="range" min="200" max="1500" step="50" value="750" disabled />
+            </div>
+            <p class="field-hint">Motion settings update the active profile live through the encrypted BLE configuration channel. Raw WASD bypasses the variation layer.</p>
           </article>
 
           <article class="panel stick-panel">
