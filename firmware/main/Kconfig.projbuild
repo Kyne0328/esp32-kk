@@ -106,7 +106,7 @@ menu "HID bridge (application configuration)"
             unreachable, so read that line instead of trusting this number.
 
             Second, on USB the pad cannot beat its endpoint interval
-            (APP_XINPUT_EP_INTERVAL_MS): 4 ms means 250 Hz however fast this task runs.
+            (APP_XINPUT_EP_INTERVAL_MS): the Cyclone 2 default is 1 ms / 1000 Hz.
 
             The upper bound is 1000 because 1 ms is the floor for a Full Speed interrupt
             endpoint and the ESP32-S3's USB-OTG is Full Speed only. Note that a value above the
@@ -339,12 +339,11 @@ menu "HID bridge (application configuration)"
             A key combination toggles the pad chip between two USB identities: the XInput pad,
             and a plain HID keyboard plus mouse that passes the real devices through to the PC.
 
-            WHY IT HAS TO BE TWO IDENTITIES rather than one composite device. xusb22 binds at
-            DEVICE level, not per interface - the real Xbox 360 pad has four interfaces and the
-            driver owns all of them. Adding keyboard and mouse interfaces under the same VID/PID
-            would hand them to xusb22 as well, and Windows would never see a keyboard. So the
-            chip disconnects, swaps its descriptors and re-enumerates; the pad disappears while
-            passthrough is active, which is the accepted cost of the feature.
+            The Cyclone 2 gamepad identity is itself composite: XUSB interface 0 plus the
+            controller's auxiliary HID interface 1. Passthrough is still a separate identity
+            because it exposes the physical keyboard and mouse directly instead of speaking the
+            Cyclone auxiliary protocol. The chip disconnects, swaps descriptors and re-enumerates;
+            the XInput pad disappears while passthrough is active.
 
             Both chips need this enabled: the input chip detects the combination and sends it
             over the link, the pad chip performs the switch.
