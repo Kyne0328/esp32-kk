@@ -199,9 +199,9 @@ static void set_wasd_axes(const hid_input_state_t *in, const bridge_profile_t *p
     const bool walk = (in->modifiers & MOD_LALT) != 0;
     /*
      * Smoothed profiles always steer toward a normalized direction. The
-     * variation layer applies the configured normal/walk radial range after the
-     * steering model, so a sampled 78% hold remains 78% regardless of angle.
-     * Raw mode keeps the legacy fixed walk percentage and no synthetic variation.
+     * variation layer then applies the measured radial model: normal movement
+     * reaches the outer radius, while Left Alt uses walk_percent as its baseline.
+     * Raw mode keeps the same fixed walk percentage and bypasses variation.
      */
     const uint8_t scale =
         profile->wasd_smoothing ? 100 : (walk ? profile->walk_percent : 100);
@@ -244,6 +244,7 @@ static void set_wasd_axes(const hid_input_state_t *in, const bridge_profile_t *p
         .normal_max_percent = profile->wasd_normal_max_percent,
         .walk_min_percent = profile->wasd_walk_min_percent,
         .walk_max_percent = profile->wasd_walk_max_percent,
+        .walk_baseline_percent = profile->walk_percent,
         .held_radius_drift_x100 = profile->wasd_held_radius_drift_x100,
         .radius_variation_pace_ms = profile->wasd_radius_variation_pace_ms,
         .turn_pull_in_percent = CONFIG_APP_WASD_TURN_PULL_IN_PERCENT,
