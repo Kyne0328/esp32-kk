@@ -435,7 +435,7 @@ menu "HID bridge (application configuration)"
             default 900
             help
                 Maximum angular opening variation for each new WASD direction. The actual
-                per-move offset is randomized between 35%% and 100%% of this value, with
+                per-move offset is randomized between 35% and 100% of this value, with
                 either sign, then settles toward the requested direction.
 
         config APP_WASD_SETTLE_MS
