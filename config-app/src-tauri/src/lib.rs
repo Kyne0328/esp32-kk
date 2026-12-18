@@ -25,6 +25,7 @@ const CONTROL_UUID: Uuid = Uuid::from_u128(0xf3641404_00b0_4240_ba50_05ca45bf8ab
 const TELEMETRY_UUID: Uuid = Uuid::from_u128(0xf3641405_00b0_4240_ba50_05ca45bf8abc);
 const MOTION_UUID: Uuid = Uuid::from_u128(0xf3641406_00b0_4240_ba50_05ca45bf8abc);
 const VARIATION_UUID: Uuid = Uuid::from_u128(0xf3641407_00b0_4240_ba50_05ca45bf8abc);
+const RADIAL_UUID: Uuid = Uuid::from_u128(0xf3641408_00b0_4240_ba50_05ca45bf8abc);
 
 const CTRL_SELECT_EDIT: u8 = 0x01;
 const CTRL_ACTIVATE: u8 = 0x02;
@@ -40,6 +41,7 @@ struct BleConnection {
     bindings: Characteristic,
     motion: Option<Characteristic>,
     variation: Option<Characteristic>,
+    radial: Option<Characteristic>,
     control: Characteristic,
     telemetry: Characteristic,
 }
@@ -100,6 +102,12 @@ struct ProfileConfig {
     wasd_settle_ms: u16,
     wasd_held_drift_x100: u16,
     wasd_variation_pace_ms: u16,
+    wasd_normal_min_percent: u8,
+    wasd_normal_max_percent: u8,
+    wasd_walk_min_percent: u8,
+    wasd_walk_max_percent: u8,
+    wasd_held_radius_drift_x100: u16,
+    wasd_radius_variation_pace_ms: u16,
     mouse_scale_div: u16,
     mouse_smoothing_ms: u16,
     mouse_curve_strength: u8,
@@ -171,6 +179,7 @@ fn decode_profile(
     bindings: &[u8],
     motion: Option<&[u8]>,
     variation: Option<&[u8]>,
+    radial: Option<&[u8]>,
 ) -> Result<ProfileConfig, String> {
     if settings.len() != 20 {
         return Err(format!(
@@ -199,6 +208,11 @@ fn decode_profile(
             return Err("motion variation data has an invalid length or profile index".to_string());
         }
     }
+    if let Some(data) = radial {
+        if data.len() != 9 || data[0] != settings[0] {
+            return Err("radial variation data has an invalid length or profile index".to_string());
+        }
+    }
 
     Ok(ProfileConfig {
         index: settings[0],
@@ -218,6 +232,12 @@ fn decode_profile(
         wasd_settle_ms: variation.map_or(900, |v| u16::from_le_bytes([v[3], v[4]])),
         wasd_held_drift_x100: variation.map_or(80, |v| u16::from_le_bytes([v[5], v[6]])),
         wasd_variation_pace_ms: variation.map_or(750, |v| u16::from_le_bytes([v[7], v[8]])),
+        wasd_normal_min_percent: radial.map_or(60, |v| v[1]),
+        wasd_normal_max_percent: radial.map_or(100, |v| v[2]),
+        wasd_walk_min_percent: radial.map_or(20, |v| v[3]),
+        wasd_walk_max_percent: radial.map_or(45, |v| v[4]),
+        wasd_held_radius_drift_x100: radial.map_or(150, |v| u16::from_le_bytes([v[5], v[6]])),
+        wasd_radius_variation_pace_ms: radial.map_or(650, |v| u16::from_le_bytes([v[7], v[8]])),
         mouse_scale_div: get_u16(settings, 7)?,
         mouse_smoothing_ms: get_u16(settings, 9)?,
         mouse_curve_strength: settings[11],
@@ -274,6 +294,19 @@ fn encode_variation(profile: &ProfileConfig) -> Result<[u8; 9], String> {
     Ok(data)
 }
 
+fn encode_radial(profile: &ProfileConfig) -> Result<[u8; 9], String> {
+    validate_profile(profile)?;
+    let mut data = [0u8; 9];
+    data[0] = profile.index;
+    data[1] = profile.wasd_normal_min_percent;
+    data[2] = profile.wasd_normal_max_percent;
+    data[3] = profile.wasd_walk_min_percent;
+    data[4] = profile.wasd_walk_max_percent;
+    put_u16(&mut data, 5, profile.wasd_held_radius_drift_x100);
+    put_u16(&mut data, 7, profile.wasd_radius_variation_pace_ms);
+    Ok(data)
+}
+
 fn encode_bindings(profile: &ProfileConfig) -> Result<[u8; 15], String> {
     validate_profile(profile)?;
     let mut data = [0u8; 15];
@@ -296,6 +329,12 @@ fn validate_profile(profile: &ProfileConfig) -> Result<(), String> {
         || !(200..=2000).contains(&profile.wasd_settle_ms)
         || profile.wasd_held_drift_x100 > 250
         || !(200..=1500).contains(&profile.wasd_variation_pace_ms)
+        || !(1..=100).contains(&profile.wasd_normal_min_percent)
+        || !(profile.wasd_normal_min_percent..=100).contains(&profile.wasd_normal_max_percent)
+        || !(1..=100).contains(&profile.wasd_walk_min_percent)
+        || !(profile.wasd_walk_min_percent..=100).contains(&profile.wasd_walk_max_percent)
+        || profile.wasd_held_radius_drift_x100 > 1000
+        || !(200..=1500).contains(&profile.wasd_radius_variation_pace_ms)
         || !(1..=100).contains(&profile.walk_percent)
         || !(1..=512).contains(&profile.mouse_scale_div)
         || profile.mouse_smoothing_ms > 500
@@ -497,6 +536,10 @@ async fn connect_bridge(
             .characteristics()
             .into_iter()
             .find(|ch| ch.uuid == VARIATION_UUID),
+        radial: peripheral
+            .characteristics()
+            .into_iter()
+            .find(|ch| ch.uuid == RADIAL_UUID),
         control: find_characteristic(&peripheral, CONTROL_UUID, "control")?,
         telemetry: find_characteristic(&peripheral, TELEMETRY_UUID, "telemetry")?,
         peripheral: peripheral.clone(),
@@ -615,11 +658,23 @@ async fn read_profile(index: u8, state: State<'_, AppState>) -> Result<ProfileCo
     } else {
         None
     };
+    let radial = if let Some(ch) = &connection.radial {
+        Some(
+            connection
+                .peripheral
+                .read(ch)
+                .await
+                .map_err(|err| format!("cannot read radial variation settings: {err}"))?,
+        )
+    } else {
+        None
+    };
     decode_profile(
         &settings,
         &bindings,
         motion.as_deref(),
         variation.as_deref(),
+        radial.as_deref(),
     )
 }
 
@@ -629,6 +684,7 @@ async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Re
     let bindings = encode_bindings(&profile)?;
     let motion = encode_motion(&profile)?;
     let variation = encode_variation(&profile)?;
+    let radial = encode_radial(&profile)?;
     let guard = state.connection.lock().await;
     let connection = guard
         .as_ref()
@@ -669,6 +725,17 @@ async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Re
     } else {
         None
     };
+    let previous_radial = if let Some(ch) = &connection.radial {
+        Some(
+            connection
+                .peripheral
+                .read(ch)
+                .await
+                .map_err(|err| format!("cannot snapshot radial variation values: {err}"))?,
+        )
+    } else {
+        None
+    };
     if previous_settings.len() != settings.len()
         || previous_bindings.len() != bindings.len()
         || previous_motion
@@ -677,6 +744,9 @@ async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Re
         || previous_variation
             .as_ref()
             .is_some_and(|data| data.len() != variation.len())
+        || previous_radial
+            .as_ref()
+            .is_some_and(|data| data.len() != radial.len())
     {
         return Err("bridge profile schema differs from desktop app".to_string());
     }
@@ -705,6 +775,13 @@ async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Re
                 .write(ch, &variation, WriteType::WithResponse)
                 .await
                 .map_err(|err| format!("cannot update variation values: {err}"))?;
+        }
+        if let Some(ch) = &connection.radial {
+            connection
+                .peripheral
+                .write(ch, &radial, WriteType::WithResponse)
+                .await
+                .map_err(|err| format!("cannot update radial variation values: {err}"))?;
         }
         let stored_settings = connection
             .peripheral
@@ -738,6 +815,17 @@ async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Re
         } else {
             None
         };
+        let stored_radial = if let Some(ch) = &connection.radial {
+            Some(
+                connection
+                    .peripheral
+                    .read(ch)
+                    .await
+                    .map_err(|err| format!("cannot verify radial variation values: {err}"))?,
+            )
+        } else {
+            None
+        };
         if stored_settings != settings
             || stored_bindings != bindings
             || stored_motion
@@ -746,6 +834,9 @@ async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Re
             || stored_variation
                 .as_deref()
                 .is_some_and(|data| data != variation.as_slice())
+            || stored_radial
+                .as_deref()
+                .is_some_and(|data| data != radial.as_slice())
         {
             return Err("bridge returned different values after profile update".to_string());
         }
@@ -790,10 +881,20 @@ async fn write_profile(profile: ProfileConfig, state: State<'_, AppState>) -> Re
             } else {
                 Ok(())
             };
+        let restore_radial =
+            if let (Some(ch), Some(data)) = (&connection.radial, &previous_radial) {
+                connection
+                    .peripheral
+                    .write(ch, data, WriteType::WithResponse)
+                    .await
+            } else {
+                Ok(())
+            };
         if restore_settings.is_err()
             || restore_bindings.is_err()
             || restore_motion.is_err()
             || restore_variation.is_err()
+            || restore_radial.is_err()
         {
             return Err(format!(
                 "{reason}; rollback failed, reconnect and verify the profile"
