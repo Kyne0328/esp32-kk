@@ -15,6 +15,7 @@ from analyze_stick_physics import (
     analyze_opening,
     analyze_press_release,
     analyze_turn,
+    angle_deg,
     extract_samples,
 )
 
@@ -49,6 +50,12 @@ def write_trace(path: Path, points: list[tuple[int, int, int]]) -> None:
 
 
 class StickPhysicsAnalyzerTests(unittest.TestCase):
+    def test_xinput_heading_convention(self):
+        self.assertAlmostEqual(angle_deg(0, 32767), 0.0)
+        self.assertAlmostEqual(angle_deg(32767, 0), 90.0)
+        self.assertAlmostEqual(angle_deg(0, -32767), 180.0)
+        self.assertAlmostEqual(angle_deg(-32767, 0), 270.0)
+
     def test_idle_noise_floor(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "idle.csv"
@@ -86,6 +93,25 @@ class StickPhysicsAnalyzerTests(unittest.TestCase):
             self.assertGreaterEqual(observed[0], 77.0)
             self.assertLessEqual(observed[1], 85.0)
             self.assertLess(report["recommendations"]["held_radius_drift_x100"], 100)
+
+    def test_hold_recommendation_clamps_fractional_outer_overshoot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "saturated.csv"
+            points = []
+            time_ns = 0
+            for _ in range(5):
+                points.append((time_ns, 0, 0))
+                time_ns += 100_000_000
+            for _ in range(12):
+                points.append((time_ns, 512, 32767))
+                time_ns += 100_000_000
+            for _ in range(5):
+                points.append((time_ns, 0, 0))
+                time_ns += 100_000_000
+            write_trace(path, points)
+            report = analyze_hold(extract_samples(read_trace(path)))
+            observed = report["recommendations"]["observed_radius_range_p10_p90_percent"]
+            self.assertEqual(observed, [100.0, 100.0])
 
     def test_opening_angle_and_settle_are_measured(self):
         with tempfile.TemporaryDirectory() as directory:
