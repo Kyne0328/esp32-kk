@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-#define BLE_CONFIG_PROTOCOL_VERSION 3
+#define BLE_CONFIG_PROTOCOL_VERSION 4
 
 typedef struct {
     int8_t lx;
