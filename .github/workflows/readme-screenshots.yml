@@ -1,0 +1,46 @@
+name: Render README UI screenshots
+
+on:
+  push:
+    branches:
+      - docs/readme-refresh
+    paths:
+      - config-app/ui/**
+      - scripts/render_readme_screenshots.cjs
+      - .github/workflows/readme-screenshots.yml
+
+permissions:
+  contents: write
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install browser renderer
+        run: |
+          mkdir -p .readme-render
+          npm install --prefix .readme-render playwright@1.57.0
+          ./.readme-render/node_modules/.bin/playwright install --with-deps chromium
+
+      - name: Render real config app UI
+        env:
+          NODE_PATH: ${{ github.workspace }}/.readme-render/node_modules
+        run: node scripts/render_readme_screenshots.cjs
+
+      - name: Commit screenshots
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/images/config-app-*.png
+          if git diff --cached --quiet; then
+            echo "Screenshots are unchanged."
+            exit 0
+          fi
+          git commit -m "docs: render config app screenshots [skip ci]"
+          git push
