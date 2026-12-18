@@ -310,8 +310,6 @@ def analyze_stick(rows: list[dict[str, int | None]], xkey: str, ykey: str) -> di
         "_radius_hist": histogram(radii, 0.0, 105.0, 21),
         "_angle_hist": histogram(active_angles, 0.0, 360.0, 36),
         "_radii": radii,
-        "_speed_hist": histogram(vector_speed, 0.0, max(20.0, percentile(vector_speed, 0.99) or 20.0), 32),
-        "_accel_hist": histogram(vector_acceleration, 0.0, max(100.0, percentile(vector_acceleration, 0.99) or 100.0), 32),
         "_speeds": vector_speed,
         "_accelerations": vector_acceleration,
     }
@@ -333,8 +331,6 @@ def public_report(report: dict) -> dict:
         result[stick].pop("_radius_hist", None)
         result[stick].pop("_angle_hist", None)
         result[stick].pop("_radii", None)
-        result[stick].pop("_speed_hist", None)
-        result[stick].pop("_accel_hist", None)
         result[stick].pop("_speeds", None)
         result[stick].pop("_accelerations", None)
     return result
