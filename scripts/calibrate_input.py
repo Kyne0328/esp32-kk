@@ -52,6 +52,9 @@ def summarize_cal_lines(lines, every: int = 10, emit=print) -> dict:
     radial_goal_peak = 0.0
     turn_pull_peak = 0.0
     physics_samples = 0
+    aim_samples = 0
+    aim_target_peak = 0
+    aim_velocity_peak = 0.0
 
     for line in lines:
         fields = parse_cal_fields(line)
@@ -93,6 +96,18 @@ def summarize_cal_lines(lines, every: int = 10, emit=print) -> dict:
                 base_radius if base_radius_max is None else max(base_radius_max, base_radius)
             )
 
+        try:
+            aim_tx = int(fields["aim_tx"])
+            aim_ty = int(fields["aim_ty"])
+            aim_vx = float(fields["aim_vx"])
+            aim_vy = float(fields["aim_vy"])
+        except (KeyError, ValueError):
+            pass
+        else:
+            aim_samples += 1
+            aim_target_peak = max(aim_target_peak, abs(aim_tx), abs(aim_ty))
+            aim_velocity_peak = max(aim_velocity_peak, (aim_vx * aim_vx + aim_vy * aim_vy) ** 0.5)
+
         count += 1
         if count % max(every, 1) == 0:
             message = (
@@ -109,6 +124,11 @@ def summarize_cal_lines(lines, every: int = 10, emit=print) -> dict:
                     f"base={base_radius_min:5.1f}-{base_radius_max:5.1f}% "
                     f"turn_pull_peak={turn_pull_peak:4.1f}%"
                 )
+            if aim_samples:
+                message += (
+                    f" aim_target_peak={aim_target_peak:5d}/32767 "
+                    f"aim_velocity_peak={aim_velocity_peak:5.2f}/s"
+                )
             emit(message)
 
     if count == 0:
@@ -123,6 +143,9 @@ def summarize_cal_lines(lines, every: int = 10, emit=print) -> dict:
         "saturation_percent": 100 * sat_count / count,
         "ads_sample_percent": 100 * ads_count / count,
         "physics_samples": physics_samples,
+        "aim_samples": aim_samples,
+        "aim_target_peak": aim_target_peak,
+        "aim_velocity_peak": aim_velocity_peak,
     }
     if physics_samples:
         result.update({
@@ -169,6 +192,11 @@ def main() -> int:
             f"{result['base_radius_max_percent']:.1f}% "
             f"radial_goal_peak={result['held_radius_goal_peak_percent']:.2f}% "
             f"turn_pull_peak={result['turn_pull_peak_percent']:.2f}%"
+        )
+    if result["aim_samples"]:
+        final += (
+            f" aim_target_peak={result['aim_target_peak']}/32767"
+            f" aim_velocity_peak={result['aim_velocity_peak']:.2f}/s"
         )
     print(final)
     return 0

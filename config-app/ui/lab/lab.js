@@ -7,8 +7,8 @@ const keyboard=new Set(), pointerKeys=new Map(), demoKeys=new Set();
 const allKeys=['w','a','s','d','alt','space','shift','control','e','q','r','f','tab','escape'];
 const controls=['attack','turn','release','ease','swing','settle','wander','tempo'];
 const motionControls=new Set(['attack','turn','release','ease']);
-const presets={snappy:[80,70,8,90,5,200,0.4,600],balanced:[110,90,10,100,6.5,200,0.8,750],soft:[140,120,20,100,8,300,1.0,900],reset:[110,90,10,100,6.5,200,0.8,750]};
-let mode='smooth', model='arc', from={x:0,y:0}, to={x:0,y:0}, current={x:0,y:0}, begun=performance.now(), duration=0;
+const presets={snappy:[80,70,8,90,5,200,0,600],balanced:[110,90,10,100,6.5,200,0,750],soft:[140,120,20,100,8,300,0,900],reset:[110,90,10,100,6.5,200,0,750]};
+let mode='smooth', model='physics', from={x:0,y:0}, to={x:0,y:0}, current={x:0,y:0}, begun=performance.now(), duration=0;
 let walkToggled=false;
 const phys={angle:0,angularVelocity:0,radius:0,radialVelocity:0,reversal:false};
 let last=performance.now(), trace=[], history=[], historyTick=0, demos=null;
@@ -21,7 +21,7 @@ const aimPad=$('aim-pad');
 const mouseControlIds=['mouse-sensitivity','mouse-smoothing','mouse-curve','mouse-ads'];
 const mouseButtons=new Set();
 const mousePointerButtons=new Map();
-const mouseAim={drag:null,heldSource:null,dx:0,dy:0,x:0,y:0,rawX:0,rawY:0,trail:[],lastInput:0,wheel:0,wheelAt:0};
+const mouseAim={drag:null,heldSource:null,dx:0,dy:0,x:0,y:0,vx:0,vy:0,emaX:0,emaY:0,rawX:0,rawY:0,trail:[],lastInput:0,wheel:0,wheelAt:0};
 const bindingNames={rt:'RT',lt:'LT',r3:'R3',a:'A',l3:'L3',b:'B',x:'X',y:'Y',lb:'LB',rb:'RB',view:'View',menu:'Menu'};
 const keyBindings={space:'a',shift:'l3',control:'b',e:'x',q:'y',r:'lb',f:'rb',tab:'view',escape:'menu'};
 function normKey(event){const key=event.key.toLowerCase();return key===' '?'space':key==='ctrl'?'control':key;}
@@ -53,27 +53,71 @@ function addMouseDelta(dx,dy,now){
  mouseAim.lastInput=now;
  $('mouse-state').textContent='Mouse moving';
 }
+function clampVector(x,y,limit){
+ const magnitude=Math.hypot(x,y);
+ if(magnitude<=limit||magnitude<1e-9)return {x,y};
+ const scale=limit/magnitude;
+ return {x:x*scale,y:y*scale};
+}
 function updateMouseFrame(dt,now){
- // Use delta accumulated since the previous animation frame, with a centered
- // spring-like filter. This demonstrates aiming rather than injecting HID events.
  const mx=mouseAim.dx,my=mouseAim.dy;mouseAim.dx=0;mouseAim.dy=0;
  const scale=mouseValue('mouse-sensitivity')/42;
  const ads=outputButtons().has('lt')?mouseValue('mouse-ads')/100:1;
- const vx=mx*scale*ads,vy=my*scale*ads;
- const magnitude=Math.hypot(vx,vy);
+ const inputX=mx*scale*ads,inputY=my*scale*ads;
+ const magnitude=Math.hypot(inputX,inputY);
  const norm=magnitude>1?1/magnitude:1;
  const radius=Math.min(1,magnitude);
  const curve=mouseValue('mouse-curve')/100;
  const shaped=radius*(1-curve)+radius*radius*curve;
- const intendedX=magnitude>0?vx*norm*(radius>0?shaped/radius:0):0;
- const intendedY=magnitude>0?vy*norm*(radius>0?shaped/radius:0):0;
- mouseAim.rawX=intendedX;mouseAim.rawY=intendedY;
+ const shapedX=magnitude>0?inputX*norm*(radius>0?shaped/radius:0):0;
+ const shapedY=magnitude>0?inputY*norm*(radius>0?shaped/radius:0):0;
+
+ // Firmware applies an elapsed-time mouse EMA before the bounded stick follower.
  const ms=mouseValue('mouse-smoothing');
  const alpha=ms===0?1:1-Math.exp(-dt/Math.max(1,ms));
- mouseAim.x+=alpha*(intendedX-mouseAim.x);
- mouseAim.y+=alpha*(intendedY-mouseAim.y);
- const outputMagnitude=Math.hypot(mouseAim.x,mouseAim.y);
- if(outputMagnitude>1){mouseAim.x/=outputMagnitude;mouseAim.y/=outputMagnitude;}
+ mouseAim.emaX+=alpha*(shapedX-mouseAim.emaX);
+ mouseAim.emaY+=alpha*(shapedY-mouseAim.emaY);
+ const target=clampVector(mouseAim.emaX,mouseAim.emaY,1);
+ mouseAim.rawX=target.x;mouseAim.rawY=target.y;
+
+ const seconds=clamp(dt,0,40)/1000;
+ if(seconds>0){
+   const targetMagnitude=Math.hypot(target.x,target.y);
+   const recentering=targetMagnitude<.0005;
+   const speedLimit=recentering?24:20;
+   const accelLimit=recentering?480:400;
+   const ex=target.x-mouseAim.x,ey=target.y-mouseAim.y;
+   const distance=Math.hypot(ex,ey);
+   let desiredVx=0,desiredVy=0;
+   if(distance>1e-6){
+     const speed=Math.min(speedLimit,Math.sqrt(2*accelLimit*distance));
+     desiredVx=ex/distance*speed;desiredVy=ey/distance*speed;
+   }
+   let dv=clampVector(desiredVx-mouseAim.vx,desiredVy-mouseAim.vy,accelLimit*seconds);
+   mouseAim.vx+=dv.x;mouseAim.vy+=dv.y;
+   const velocity=clampVector(mouseAim.vx,mouseAim.vy,speedLimit);
+   mouseAim.vx=velocity.x;mouseAim.vy=velocity.y;
+
+   const oldEx=ex,oldEy=ey;
+   mouseAim.x+=mouseAim.vx*seconds;mouseAim.y+=mouseAim.vy*seconds;
+   const newEx=target.x-mouseAim.x,newEy=target.y-mouseAim.y;
+   if(distance>1e-6&&oldEx*newEx+oldEy*newEy<=0){
+     mouseAim.x=target.x;mouseAim.y=target.y;mouseAim.vx=0;mouseAim.vy=0;
+   }
+
+   const outputMagnitude=Math.hypot(mouseAim.x,mouseAim.y);
+   if(outputMagnitude>1){
+     const nx=mouseAim.x/outputMagnitude,ny=mouseAim.y/outputMagnitude;
+     mouseAim.x=nx;mouseAim.y=ny;
+     const radialVelocity=mouseAim.vx*nx+mouseAim.vy*ny;
+     if(radialVelocity>0){
+       mouseAim.vx-=radialVelocity*nx;mouseAim.vy-=radialVelocity*ny;
+     }
+   }
+   if(recentering&&Math.hypot(mouseAim.x,mouseAim.y)<.0005&&Math.hypot(mouseAim.vx,mouseAim.vy)<.02){
+     mouseAim.x=0;mouseAim.y=0;mouseAim.vx=0;mouseAim.vy=0;
+   }
+ }
  $('aim-x').textContent=mouseAim.x.toFixed(3);
  $('aim-y').textContent=mouseAim.y.toFixed(3);
  $('aim-mag').textContent=Math.round(Math.hypot(mouseAim.x,mouseAim.y)*100)+'%';
@@ -287,51 +331,65 @@ function physicsInit(v){
   if(phys.radius>.0001)phys.angle=Math.atan2(v.y,v.x);
   phys.angularVelocity=0;phys.radialVelocity=0;phys.reversal=false;
 }
+function approach(current,target,maxDelta){
+ const delta=target-current;
+ return delta>maxDelta?current+maxDelta:delta<-maxDelta?current-maxDelta:target;
+}
+function stoppingSpeed(distance,acceleration,limit){
+ return distance<=0?0:Math.min(limit,Math.sqrt(2*acceleration*distance));
+}
 function physicsStep(dt){
   const seconds=clamp(dt,0,40)/1000;
   if(seconds<=0)return current;
   const wantedRadius=len(to);
   const desiredAngle=wantedRadius>.0001?Math.atan2(to.y,to.x):phys.angle;
-  if(phys.radius<.005 && wantedRadius>.005){
-    // At center the stick has no meaningful heading; position can begin
-    // growing in the intended direction immediately, without a sideways detour.
-    phys.angle=desiredAngle;phys.angularVelocity=0;phys.reversal=false;
+  if(phys.radius<.001&&wantedRadius>.001&&!phys.reversal){
+    phys.angle=desiredAngle;phys.angularVelocity=0;
   }
-  if(wantedRadius<.001)phys.reversal=false;
-  // For a near-direct reversal, travel through center before changing heading.
   const error=wrapAngle(desiredAngle-phys.angle);
-  if(wantedRadius>.01 && phys.radius>.04 && Math.abs(error)>Math.PI*.78 && !phys.reversal){
+  if(!phys.reversal&&wantedRadius>.001&&phys.radius>.015&&Math.abs(error)>2.45){
     phys.reversal=true;
   }
-  const rampTime=Math.max(0.015,value('spring-response')/1000);
-  const response=1-Math.exp(-seconds/rampTime);
-  const maxRotation=value('rotation-rate')*Math.PI/180;
-  if(!phys.reversal && wantedRadius>.001){
-    const angularError=wrapAngle(desiredAngle-phys.angle);
-    const requestedVelocity=clamp(angularError*10,-maxRotation,maxRotation);
-    phys.angularVelocity+= (requestedVelocity-phys.angularVelocity)*response;
-    let delta=phys.angularVelocity*seconds;
-    if(Math.abs(delta)>Math.abs(angularError)){
-      delta=angularError;phys.angularVelocity=0;
-    }
-    phys.angle=wrapAngle(phys.angle+delta);
-  } else {
-    phys.angularVelocity*=1-response;
-  }
-  const desiredRadius=phys.reversal?0:wantedRadius;
-  const radialLimit=value('radial-speed')*((wantedRadius<phys.radius||phys.reversal)?1.35:1);
-  const requestedRadialVelocity=clamp((desiredRadius-phys.radius)*14,-radialLimit,radialLimit);
-  phys.radialVelocity+=(requestedRadialVelocity-phys.radialVelocity)*response;
-  let nextRadius=phys.radius+phys.radialVelocity*seconds;
-  if((desiredRadius-phys.radius)*(desiredRadius-nextRadius)<=0){
-    nextRadius=desiredRadius;phys.radialVelocity=0;
-  }
-  phys.radius=clamp(nextRadius,0,1);
-  if(phys.radius<.008 && phys.reversal){
+  if(phys.reversal&&Math.abs(error)<.80)phys.reversal=false;
+
+  let radiusGoal=phys.reversal?0:wantedRadius;
+  if(phys.reversal&&phys.radius<.006&&Math.abs(phys.radialVelocity)<.20){
     phys.radius=0;phys.radialVelocity=0;phys.angle=desiredAngle;
     phys.angularVelocity=0;phys.reversal=false;
+    current={x:0,y:0};return current;
   }
-  if(wantedRadius<.001 && phys.radius<.002){phys.radius=0;phys.radialVelocity=0;}
+
+  const response=Math.max(.015,value('spring-response')/1000);
+  const angularLimit=value('rotation-rate')*Math.PI/180;
+  const radialLimit=value('radial-speed');
+  const angularAccel=3*angularLimit/response;
+  const radialAccel=3*radialLimit/response;
+
+  if(!phys.reversal&&wantedRadius>.0001){
+    const angularError=wrapAngle(desiredAngle-phys.angle);
+    const direction=angularError<0?-1:1;
+    const desiredSpeed=direction*stoppingSpeed(Math.abs(angularError),angularAccel,angularLimit);
+    phys.angularVelocity=approach(phys.angularVelocity,desiredSpeed,angularAccel*seconds);
+    const delta=phys.angularVelocity*seconds;
+    if(Math.abs(delta)>=Math.abs(angularError)||(Math.abs(angularError)>1e-5&&(delta>0)!==(angularError>0))){
+      phys.angle=desiredAngle;phys.angularVelocity=0;
+    }else phys.angle=wrapAngle(phys.angle+delta);
+  }else{
+    phys.angularVelocity=approach(phys.angularVelocity,0,angularAccel*seconds);
+  }
+
+  const radialError=radiusGoal-phys.radius;
+  const radialDirection=radialError<0?-1:1;
+  const desiredRadialSpeed=radialDirection*stoppingSpeed(Math.abs(radialError),radialAccel,radialLimit);
+  phys.radialVelocity=approach(phys.radialVelocity,desiredRadialSpeed,radialAccel*seconds);
+  const radialDelta=phys.radialVelocity*seconds;
+  if(Math.abs(radialDelta)>=Math.abs(radialError)||(Math.abs(radialError)>1e-5&&(radialDelta>0)!==(radialError>0))){
+    phys.radius=radiusGoal;phys.radialVelocity=0;
+  }else phys.radius=clamp(phys.radius+radialDelta,0,1);
+
+  if(wantedRadius<.0001&&phys.radius<.001&&Math.abs(phys.radialVelocity)<.05){
+    phys.radius=0;phys.radialVelocity=0;
+  }
   current={x:Math.cos(phys.angle)*phys.radius,y:Math.sin(phys.angle)*phys.radius};
   return current;
 }
@@ -592,7 +650,7 @@ window.addEventListener("message", event => {
 // loaded, device-backed values replace the matching preview controls.
 const previewPreferenceIds = ["swing", "settle", "wander", "tempo",
   "run-min", "run-max", "walk-min", "walk-max", "radius-wander", "radius-tempo"];
-const previewStorageKey = "kbm-input-lab-preview-v1";
+const previewStorageKey = "kbm-input-lab-preview-v2";
 try {
   const saved = JSON.parse(localStorage.getItem(previewStorageKey) || "null");
   if (saved && typeof saved === "object") {

@@ -34,16 +34,16 @@ Most simple KBM-to-controller adapters map keys to fixed stick coordinates. That
 
 This project instead treats keyboard input as a **target direction** and generates a continuous analog-stick trajectory toward it.
 
-- **Measured WASD motion model** — attack, release, turning, opening variation, settling and held drift.
-- **Measured radial behavior** — normal movement targets the outer radius; Walk uses a configurable baseline with bounded held-radius variation.
-- **Mouse → right stick shaping** — sensitivity, EMA smoothing, radial response curve and ADS blending.
+- **Stateful WASD dynamics** — persistent position/velocity state, bounded acceleration, through-center reversals, measured opening/settling and exact-zero release.
+- **Measured radial behavior** — normal movement targets the outer radius; Walk uses a configurable deterministic baseline. Timer-driven held drift is off by default.
+- **Mouse → right stick dynamics** — sensitivity, EMA smoothing, radial response, ADS, bounded velocity/acceleration and deterministic recentering.
 - **Profiles** — Raw, FPS and Precision, with persistent NVS storage.
 - **Live BLE configuration** — tune the bridge without reflashing or disconnecting XInput.
 - **Cyclone 2 USB profile** — the main USB build uses the measured <code>3537:1053</code> Cyclone 2 identity and two-interface USB layout.
 - **Auxiliary Cyclone HID channel** — includes the public 214-byte HID report descriptor and the observed <code>0x0F / 0x10 / 0x12</code> vendor-report path.
 - **1 kHz USB path** — 1 ms XInput IN interval and 1 kHz mapper target on the S3 USB build.
 - **Keyboard/mouse passthrough** — <code>Ctrl+Alt+G</code> swaps the USB identity to plain HID keyboard + mouse.
-- **Measurement tooling** — XInput capture, stick-physics analysis, trace comparison and built-binary USB descriptor validation.
+- **Measurement tooling** — XInput capture, stick-physics analysis, gameplay trajectory statistics, trace comparison and built-binary USB descriptor validation.
 - **CI coverage** — host-side tests plus firmware builds for the supported ESP32 roles.
 
 ---
@@ -88,21 +88,30 @@ The input pipeline is:
 
 ~~~text
 keyboard / mouse
-      ↓
-input mapping
-      ↓
-WASD motion + mouse shaping
-      ↓
-opening / settling / drift
-      ↓
-radial behavior
-      ↓
-controller output layer
-      ↓
-XInput report encoder
-      ↓
-Cyclone 2 USB transport
+       │
+       ├──────── WASD ────────► target direction/radius
+       │                              │
+       │                              ▼
+       │                     stateful left-stick dynamics
+       │                     position + velocity + bounded
+       │                     acceleration + center reversal
+       │                              │
+       │                              ▼
+       │                            LX / LY
+       │
+       └──────── mouse ───────► EMA + radial response + ADS
+                                      │
+                                      ▼
+                               desired aim target
+                                      │
+                                      ▼
+                              bounded right-stick dynamics
+                              position + velocity + recenter
+                                      │
+                                      ▼
+                                    RX / RY
 ~~~
+
 
 ---
 

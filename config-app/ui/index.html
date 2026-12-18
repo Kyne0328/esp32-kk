@@ -109,8 +109,8 @@
 
             <label class="control-row" for="wasd-attack">
               <span>
-                <strong>Attack</strong>
-                <small>Time from center to the new stick target</small>
+                <strong>Timed-arc attack</strong>
+                <small>Fallback model only · stateful uses response + radial speed</small>
               </span>
               <output id="wasd-attack-value" for="wasd-attack">110 ms</output>
             </label>
@@ -118,8 +118,8 @@
 
             <label class="control-row" for="wasd-release">
               <span>
-                <strong>Release</strong>
-                <small>Return speed when an axis is released</small>
+                <strong>Timed-arc release</strong>
+                <small>Fallback model only · stateful returns through bounded dynamics</small>
               </span>
               <output id="wasd-release-value" for="wasd-release">10 ms</output>
             </label>
@@ -147,23 +147,23 @@
               <label for="wasd-model">Model</label>
               <select id="wasd-model" class="motion-v2" disabled>
                 <option value="0">Timed arc</option>
-                <option value="1">Spring + speed limit</option>
+                <option value="1" selected>Stateful dynamics</option>
               </select>
             </div>
-            <p class="field-hint">Timed arc follows a fixed transition duration; spring steering uses speed limits and continuous response. A separate bounded variation layer can add per-move opening and small held drift.</p>
-            <div id="arc-tuning" class="tuning-stack">
+            <p class="field-hint">Stateful dynamics preserve position and velocity across retargets and use bounded speed/acceleration. Timed arc remains available for A/B tests. Periodic held drift is disabled by default.</p>
+            <div id="arc-tuning" class="tuning-stack" hidden>
               <label class="control-row" for="wasd-turn"><span><strong>Turn duration</strong><small>W → W+D, diagonal to cardinal</small></span><output id="wasd-turn-value" for="wasd-turn">90 ms</output></label>
               <input class="range motion-v2" id="wasd-turn" type="range" min="0" max="320" step="5" value="90" disabled />
               <label class="control-row" for="wasd-ease"><span><strong>Acceleration / deceleration</strong><small>0% linear · 100% smoothstep</small></span><output id="wasd-ease-value" for="wasd-ease">100%</output></label>
               <input class="range motion-v2" id="wasd-ease" type="range" min="0" max="100" step="5" value="100" disabled />
             </div>
-            <div id="spring-tuning" class="tuning-stack" hidden>
+            <div id="spring-tuning" class="tuning-stack">
               <label class="control-row" for="rotation-rate"><span><strong>Maximum turning rate</strong><small>Angular speed cap</small></span><output id="rotation-rate-value" for="rotation-rate">540°/s</output></label>
               <input class="range motion-v2" id="rotation-rate" type="range" min="90" max="1440" step="30" value="540" disabled />
               <label class="control-row" for="spring-response"><span><strong>Steering acceleration</strong><small>Response time for speed changes</small></span><output id="spring-response-value" for="spring-response">90 ms</output></label>
               <input class="range motion-v2" id="spring-response" type="range" min="15" max="240" step="5" value="90" disabled />
-              <label class="control-row" for="radial-speed"><span><strong>Maximum radial speed</strong><small>Outward and return speed</small></span><output id="radial-speed-value" for="radial-speed">6.0×/s</output></label>
-              <input class="range motion-v2" id="radial-speed" type="range" min="100" max="1200" step="50" value="600" disabled />
+              <label class="control-row" for="radial-speed"><span><strong>Maximum radial speed</strong><small>Outward and return speed</small></span><output id="radial-speed-value" for="radial-speed">12.0×/s</output></label>
+              <input class="range motion-v2" id="radial-speed" type="range" min="100" max="1200" step="50" value="1200" disabled />
             </div>
             <div class="tuning-stack variation-tuning">
               <div class="panel-heading"><div><span class="panel-kicker">Motion variation · BLE protocol v3</span><h3>Per-move variation</h3></div><span id="variation-support" class="field-hint">Connect a compatible bridge</span></div>
@@ -171,8 +171,8 @@
               <input class="range variation-v3" id="opening-variation" type="range" min="0" max="1600" step="50" value="650" disabled />
               <label class="control-row" for="variation-settle"><span><strong>Settling</strong><small>How gradually the opening offset fades toward target</small></span><output id="variation-settle-value">200 ms</output></label>
               <input class="range variation-v3" id="variation-settle" type="range" min="200" max="2000" step="50" value="200" disabled />
-              <label class="control-row" for="held-drift"><span><strong>Ongoing drift</strong><small>Small angular variation while held</small></span><output id="held-drift-value">0.80°</output></label>
-              <input class="range variation-v3" id="held-drift" type="range" min="0" max="250" step="5" value="80" disabled />
+              <label class="control-row" for="held-drift"><span><strong>Experimental held drift</strong><small>Timer-driven angular movement; off by default</small></span><output id="held-drift-value">0.00°</output></label>
+              <input class="range variation-v3" id="held-drift" type="range" min="0" max="250" step="5" value="0" disabled />
               <label class="control-row" for="variation-pace"><span><strong>Variation pace</strong><small>Time between smooth held-drift goals</small></span><output id="variation-pace-value">750 ms</output></label>
               <input class="range variation-v3" id="variation-pace" type="range" min="200" max="1500" step="50" value="750" disabled />
 
@@ -185,8 +185,8 @@
               <input class="range radial-v4" id="walk-min-radius" type="range" min="1" max="100" step="1" value="20" disabled />
               <label class="control-row" for="walk-max-radius"><span><strong>Walk upper clamp</strong><small>Safety bound around the walk baseline</small></span><output id="walk-max-radius-value">80%</output></label>
               <input class="range radial-v4" id="walk-max-radius" type="range" min="1" max="100" step="1" value="80" disabled />
-              <label class="control-row" for="held-radius-drift"><span><strong>Walk held-radius drift</strong><small>Smooth pressure variation around the walk baseline</small></span><output id="held-radius-drift-value">±2.00%</output></label>
-              <input class="range radial-v4" id="held-radius-drift" type="range" min="0" max="1000" step="10" value="200" disabled />
+              <label class="control-row" for="held-radius-drift"><span><strong>Experimental walk drift</strong><small>Timer-driven pressure movement; off by default</small></span><output id="held-radius-drift-value">±0.00%</output></label>
+              <input class="range radial-v4" id="held-radius-drift" type="range" min="0" max="1000" step="10" value="0" disabled />
               <label class="control-row" for="radial-variation-pace"><span><strong>Radius variation pace</strong><small>Time between smooth held-radius goals</small></span><output id="radial-variation-pace-value">650 ms</output></label>
               <input class="range radial-v4" id="radial-variation-pace" type="range" min="200" max="1500" step="50" value="650" disabled />
             </div>
@@ -221,7 +221,7 @@
           <div>
             <p class="eyebrow">Right stick</p>
             <h2 id="aim-title">Aim response</h2>
-            <p>Tune mouse speed, smoothing, response shape and ADS without recompiling firmware.</p>
+            <p>Tune mouse speed, smoothing, response shape and ADS. Smoothed profiles also use bounded right-stick velocity/acceleration and deterministic recentering.</p>
           </div>
         </div>
 

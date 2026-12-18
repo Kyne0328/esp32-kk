@@ -389,14 +389,13 @@ menu "HID bridge (application configuration)"
         depends on APP_USB_PAD || (APP_ENABLE_GAMEPAD && (APP_ENABLE_HID_HOST || APP_USB_HID_HOST))
 
         config APP_WASD_ATTACK_MS
-            int "FPS profile: WASD attack time [ms]"
+            int "Timed-arc fallback: WASD attack time [ms]"
             range 0 250
             default 110
             help
-                Time for a newly pressed WASD direction to reach its normalized target.
-                The 110 ms default comes from repeated real-controller 10->90% press
-                captures. The mapper uses elapsed-time smoothstep motion so the response
-                is stable across transport report rates.
+                Used only by the legacy timed-arc steering model. The production
+                stateful model uses spring response, radial speed and bounded
+                acceleration instead of a fixed attack trajectory.
 
         config APP_WASD_RELEASE_MS
             int "FPS profile: WASD release time [ms]"
@@ -442,7 +441,10 @@ menu "HID bridge (application configuration)"
         config APP_WASD_HELD_DRIFT_X100
             int "FPS profile: held direction drift [0.01 deg]"
             range 0 250
-            default 80
+            default 0
+            help
+                Disabled by default. Timer-driven held drift is useful for isolated
+                experiments but is not part of the production stateful motion model.
 
         config APP_WASD_VARIATION_PACE_MS
             int "FPS profile: held drift variation pace [ms]"
@@ -487,12 +489,11 @@ menu "HID bridge (application configuration)"
         config APP_WASD_HELD_RADIUS_DRIFT_X100
             int "FPS profile: walk held-radius drift [0.01 percent]"
             range 0 1000
-            default 200
+            default 0
             help
-                Maximum smooth +/- drift around the configured walk baseline, in
-                hundredths of a percentage point. Real-controller walk captures were
-                close to +/-2 percentage points. Normal full-run movement does not use
-                radial drift because repeated captures remained saturated at the edge.
+                Disabled by default. Walking uses the configured baseline deterministically.
+                Nonzero drift remains available for controlled experiments, but the production
+                translator does not invent periodic pressure changes on its own.
 
         config APP_WASD_RADIUS_VARIATION_PACE_MS
             int "FPS profile: held radius variation pace [ms]"
@@ -511,6 +512,38 @@ menu "HID bridge (application configuration)"
                 changes. Leave at zero until a real-controller turn capture shows
                 that radius consistently drops while heading changes. The analysis
                 tool reports a suggested value from measured XInput traces.
+
+        config APP_MOUSE_STICK_DYNAMICS
+            bool "Right stick: bounded position/velocity dynamics"
+            default y
+            help
+                Apply deterministic acceleration and speed limits after mouse shaping.
+                Raw profiles with zero mouse smoothing bypass this layer to preserve
+                the existing immediate-response mode.
+
+        config APP_MOUSE_STICK_MAX_SPEED_X100
+            int "Right stick: maximum tracking speed [full stick/s x100]"
+            depends on APP_MOUSE_STICK_DYNAMICS
+            range 100 4000
+            default 2000
+
+        config APP_MOUSE_STICK_ACCEL_X100
+            int "Right stick: maximum tracking acceleration [full stick/s^2 x100]"
+            depends on APP_MOUSE_STICK_DYNAMICS
+            range 1000 60000
+            default 40000
+
+        config APP_MOUSE_STICK_RECENTER_SPEED_X100
+            int "Right stick: maximum recenter speed [full stick/s x100]"
+            depends on APP_MOUSE_STICK_DYNAMICS
+            range 100 4000
+            default 2400
+
+        config APP_MOUSE_STICK_RECENTER_ACCEL_X100
+            int "Right stick: maximum recenter acceleration [full stick/s^2 x100]"
+            depends on APP_MOUSE_STICK_DYNAMICS
+            range 1000 60000
+            default 48000
 
         config APP_MOUSE_SMOOTHING_MS
             int "FPS profile: mouse EMA time constant [ms]"
