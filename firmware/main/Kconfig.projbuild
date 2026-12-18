@@ -389,14 +389,13 @@ menu "HID bridge (application configuration)"
         depends on APP_USB_PAD || (APP_ENABLE_GAMEPAD && (APP_ENABLE_HID_HOST || APP_USB_HID_HOST))
 
         config APP_WASD_ATTACK_MS
-            int "FPS profile: WASD attack time [ms]"
+            int "Timed-arc fallback: WASD attack time [ms]"
             range 0 250
             default 110
             help
-                Time for a newly pressed WASD direction to reach its normalized target.
-                The 110 ms default comes from repeated real-controller 10->90% press
-                captures. The mapper uses elapsed-time smoothstep motion so the response
-                is stable across transport report rates.
+                Used only by the legacy timed-arc steering model. The production
+                stateful model uses spring response, radial speed and bounded
+                acceleration instead of a fixed attack trajectory.
 
         config APP_WASD_RELEASE_MS
             int "FPS profile: WASD release time [ms]"
