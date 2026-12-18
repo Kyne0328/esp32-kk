@@ -2,6 +2,7 @@
 
 #include "usb_pad.h"
 #include "xinput_report.h"
+#include "gamepad_axis.h"
 
 #include <string.h>
 
@@ -453,12 +454,16 @@ static void cyclone_hid_service(const gamepad_state_t *state)
     (void)tud_hid_n_report(0, CYCLONE_REPORT_STATE, payload, sizeof(payload));
 }
 
+#if CONFIG_APP_USB_PASSTHROUGH
+static const uint8_t *passthrough_report_descriptor(void);
+#endif
+
 /* TinyUSB HID callbacks serve Cyclone interface 1 in gamepad mode and passthrough HID otherwise. */
 uint8_t const *tud_hid_descriptor_report_cb(uint8_t instance)
 {
     (void)instance;
 #if CONFIG_APP_USB_PASSTHROUGH
-    if (s_descriptor_passthrough) return s_passthrough_hid_report_desc;
+    if (s_descriptor_passthrough) return passthrough_report_descriptor();
 #endif
     return s_cyclone_hid_report_desc;
 }
@@ -575,6 +580,11 @@ static const uint8_t s_passthrough_hid_report_desc[] = {
     TUD_HID_REPORT_DESC_KEYBOARD(HID_REPORT_ID(PT_REPORT_ID_KBD)),
     TUD_HID_REPORT_DESC_MOUSE(HID_REPORT_ID(PT_REPORT_ID_MOUSE)),
 };
+
+static const uint8_t *passthrough_report_descriptor(void)
+{
+    return s_passthrough_hid_report_desc;
+}
 
 static const tusb_desc_device_t s_hid_device_desc = {
     .bLength = sizeof(tusb_desc_device_t),
