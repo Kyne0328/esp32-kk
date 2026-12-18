@@ -345,15 +345,15 @@
         </div>
         <div class="lab-toolbar">
           <div class="lab-status">
-            <strong>Simulation / device settings are separate</strong>
-            <span>The laboratory's opening variation and drifting angles never affect the real USB or BLE controller.</span>
+            <strong>Preview input stays local</strong>
+            <span>Supported tuning can be copied to the connected bridge; keyboard, mouse and pointer actions inside the lab remain simulation-only.</span>
           </div>
           <button class="button button-secondary" id="lab-sync" type="button">Load device values</button>
           <button class="button button-primary" id="lab-import" type="button" disabled>Apply compatible tuning</button>
         </div>
         <iframe class="lab-frame" id="lab-frame" title="Interactive keyboard, mouse and analog-stick laboratory"
           src="./lab/index.html" loading="lazy"></iframe>
-        <p class="field-hint lab-foot">Compatible tuning: WASD attack, release and walk strength; mouse smoothing, response curve and ADS sensitivity. Other lab controls are visual-only until a corresponding firmware setting exists.</p>
+        <p class="field-hint lab-foot">Compatible tuning includes WASD response and steering, angular variation, and mouse shaping. Configure the new normal/walk radial ranges in the Movement view.</p>
       </section>
 
       <section id="view-diagnostics" class="view" aria-labelledby="diagnostics-title">
