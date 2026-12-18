@@ -108,7 +108,7 @@
           wasd_held_drift_x100: "held-drift",
           wasd_variation_pace_ms: "variation-pace"
         } : {}),
-        ...(state.info?.protocol_version >= 4 ? {
+        ...(state.info?.protocol_version >= 5 ? {
           wasd_normal_min_percent: "normal-min-radius",
           wasd_normal_max_percent: "normal-max-radius",
           wasd_walk_min_percent: "walk-min-radius",
@@ -181,7 +181,9 @@
       control.disabled = !radialSupported;
     });
     $("radial-support").textContent = radialSupported
-      ? "Device-backed · saved with profile"
+      ? state.info?.protocol_version >= 5
+        ? "Measured model · saved with profile"
+        : "Legacy v4 range model"
       : "Requires firmware / BLE config v4";
   }
 
@@ -303,15 +305,15 @@
     $("rotation-rate").value = p.wasd_rotation_dps ?? 540;
     $("spring-response").value = p.wasd_spring_response_ms ?? 90;
     $("radial-speed").value = p.wasd_radial_speed_x100 ?? 600;
-    $("opening-variation").value = p.wasd_opening_variation_x100 ?? 900;
-    $("variation-settle").value = p.wasd_settle_ms ?? 900;
+    $("opening-variation").value = p.wasd_opening_variation_x100 ?? 650;
+    $("variation-settle").value = p.wasd_settle_ms ?? 200;
     $("held-drift").value = p.wasd_held_drift_x100 ?? 80;
     $("variation-pace").value = p.wasd_variation_pace_ms ?? 750;
-    $("normal-min-radius").value = p.wasd_normal_min_percent ?? 60;
+    $("normal-min-radius").value = p.wasd_normal_min_percent ?? 100;
     $("normal-max-radius").value = p.wasd_normal_max_percent ?? 100;
     $("walk-min-radius").value = p.wasd_walk_min_percent ?? 20;
-    $("walk-max-radius").value = p.wasd_walk_max_percent ?? 45;
-    $("held-radius-drift").value = p.wasd_held_radius_drift_x100 ?? 150;
+    $("walk-max-radius").value = p.wasd_walk_max_percent ?? 80;
+    $("held-radius-drift").value = p.wasd_held_radius_drift_x100 ?? 200;
     $("radial-variation-pace").value = p.wasd_radius_variation_pace_ms ?? 650;
     $("mouse-scale").value = p.mouse_scale_div;
     $("mouse-smoothing").value = p.mouse_smoothing_ms;
@@ -669,6 +671,55 @@
     $(maxId).addEventListener("input", () => sync(false));
   }
 
+  function bindWalkBaseline() {
+    $("walk-percent").addEventListener("input", () => {
+      if (!state.profile) return;
+      const baseline = Number($("walk-percent").value);
+      let minValue = Number($("walk-min-radius").value);
+      let maxValue = Number($("walk-max-radius").value);
+      if (baseline < minValue) {
+        minValue = baseline;
+        $("walk-min-radius").value = String(minValue);
+        state.profile.wasd_walk_min_percent = minValue;
+      }
+      if (baseline > maxValue) {
+        maxValue = baseline;
+        $("walk-max-radius").value = String(maxValue);
+        state.profile.wasd_walk_max_percent = maxValue;
+      }
+      state.profile.walk_percent = baseline;
+      updateValueLabels();
+      queueLiveWrite();
+    });
+  }
+
+  function bindWalkBounds() {
+    const sync = (changedMin) => {
+      if (!state.profile) return;
+      let minValue = Number($("walk-min-radius").value);
+      let maxValue = Number($("walk-max-radius").value);
+      if (minValue > maxValue) {
+        if (changedMin) {
+          maxValue = minValue;
+          $("walk-max-radius").value = String(maxValue);
+        } else {
+          minValue = maxValue;
+          $("walk-min-radius").value = String(minValue);
+        }
+      }
+      let baseline = Number($("walk-percent").value);
+      baseline = Math.max(minValue, Math.min(maxValue, baseline));
+      $("walk-percent").value = String(baseline);
+      state.profile.walk_percent = baseline;
+      state.profile.wasd_walk_min_percent = minValue;
+      state.profile.wasd_walk_max_percent = maxValue;
+      updateValueLabels();
+      queueLiveWrite();
+    };
+    $("walk-min-radius").addEventListener("input", () => sync(true));
+    $("walk-max-radius").addEventListener("input", () => sync(false));
+  }
+
   function wireUi() {
     buildMappings();
     wireLab();
@@ -698,7 +749,7 @@
 
     bindRange("wasd-attack", "wasd_attack_ms");
     bindRange("wasd-release", "wasd_release_ms");
-    bindRange("walk-percent", "walk_percent");
+    bindWalkBaseline();
     for (const [id, field] of [
       ["wasd-turn", "wasd_turn_ms"],
       ["wasd-ease", "wasd_ease_percent"],
@@ -714,8 +765,7 @@
     ]) bindRange(id, field);
     bindRangePair("normal-min-radius", "normal-max-radius",
                   "wasd_normal_min_percent", "wasd_normal_max_percent");
-    bindRangePair("walk-min-radius", "walk-max-radius",
-                  "wasd_walk_min_percent", "wasd_walk_max_percent");
+    bindWalkBounds();
     $("wasd-model").addEventListener("change", () => {
       if (!state.profile) return;
       state.profile.wasd_model = Number($("wasd-model").value);

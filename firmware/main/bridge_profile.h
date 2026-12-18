@@ -11,7 +11,7 @@ extern "C" {
 
 #define BRIDGE_PROFILE_COUNT 3
 #define BRIDGE_BINDING_COUNT 14
-#define BRIDGE_PROFILE_VERSION 6
+#define BRIDGE_PROFILE_VERSION 7
 
 typedef enum {
     BRIDGE_BIND_KEY = 1,
@@ -61,11 +61,11 @@ typedef struct {
     uint16_t wasd_variation_pace_ms;      /* interval between held-drift goals */
 
     /* Protocol v4 radial variation. Percent drift is stored in hundredths of a percent. */
-    uint8_t wasd_normal_min_percent;       /* running range lower bound */
-    uint8_t wasd_normal_max_percent;       /* running range upper bound */
-    uint8_t wasd_walk_min_percent;         /* Left-Alt range lower bound */
-    uint8_t wasd_walk_max_percent;         /* Left-Alt range upper bound */
-    uint16_t wasd_held_radius_drift_x100;  /* +/- percentage points x100 */
+    uint8_t wasd_normal_min_percent;       /* normal held-radius lower clamp */
+    uint8_t wasd_normal_max_percent;       /* normal held-radius target / upper clamp */
+    uint8_t wasd_walk_min_percent;         /* walk baseline lower safety clamp */
+    uint8_t wasd_walk_max_percent;         /* walk baseline upper safety clamp */
+    uint16_t wasd_held_radius_drift_x100;  /* walk-only +/- percentage points x100 */
     uint16_t wasd_radius_variation_pace_ms;/* interval between held-radius goals */
 } bridge_profile_t;
 

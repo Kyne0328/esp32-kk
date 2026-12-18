@@ -205,11 +205,19 @@ void input_stick_variation_apply(input_stick_variation_t *state, bool enabled,
     }
 
     if (target_changed || walk_changed || became_enabled) {
-        const float sampled_radius =
-            radius_min + (radius_max - radius_min) * random01(state);
-        state->move_radius_percent = sampled_radius;
+        /*
+         * Measured model:
+         * - normal movement heads to the configured outer radius (100% by default);
+         * - walk uses a stable, user-configurable baseline instead of sampling a
+         *   fresh wide radius on every direction change.
+         */
+        const float target_radius =
+            walk ? clampf_local((float)config->walk_baseline_percent,
+                                radius_min, radius_max)
+                 : radius_max;
+        state->move_radius_percent = target_radius;
         if (!state->radial_initialized || !was_active || became_enabled) {
-            state->radius_percent = sampled_radius;
+            state->radius_percent = target_radius;
         }
         state->radial_initialized = true;
         state->radius_goal_offset_percent = 0.0f;
@@ -228,7 +236,7 @@ void input_stick_variation_apply(input_stick_variation_t *state, bool enabled,
         state->next_drift_goal_us = 0;
     }
 
-    if (config->held_radius_drift_x100 > 0) {
+    if (walk && config->held_radius_drift_x100 > 0) {
         if (state->next_radius_goal_us == 0 || now_us >= state->next_radius_goal_us) {
             const float max_radius_drift =
                 (float)config->held_radius_drift_x100 / 100.0f;
@@ -238,6 +246,8 @@ void input_stick_variation_apply(input_stick_variation_t *state, bool enabled,
                 now_us + (int64_t)config->radius_variation_pace_ms * 1000;
         }
     } else {
+        /* Full-run captures stayed pinned at the outer radius; held radial
+         * drift is therefore walk-only in the measured model. */
         state->radius_goal_offset_percent = 0.0f;
         state->next_radius_goal_us = 0;
     }

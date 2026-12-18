@@ -10,15 +10,16 @@
 static input_stick_variation_config_t config(void)
 {
     return (input_stick_variation_config_t){
-        .opening_variation_x100 = 600,
-        .settle_ms = 700,
+        .opening_variation_x100 = 650,
+        .settle_ms = 200,
         .held_drift_x100 = 0,
         .variation_pace_ms = 750,
-        .normal_min_percent = 80,
-        .normal_max_percent = 80,
-        .walk_min_percent = 35,
-        .walk_max_percent = 35,
-        .held_radius_drift_x100 = 0,
+        .normal_min_percent = 100,
+        .normal_max_percent = 100,
+        .walk_min_percent = 20,
+        .walk_max_percent = 80,
+        .walk_baseline_percent = 45,
+        .held_radius_drift_x100 = 200,
         .radius_variation_pace_ms = 650,
         .turn_pull_in_percent = 0,
     };
@@ -39,6 +40,31 @@ static void apply(input_vector_transition_t *motion,
 static float magnitude(int16_t x, int16_t y)
 {
     return hypotf((float)x, (float)y);
+}
+
+static void test_measured_attack_reaches_outer_radius_in_110ms(void)
+{
+    input_vector_transition_t motion;
+    input_stick_variation_t variation;
+    input_stick_variation_config_t cfg = config();
+    cfg.opening_variation_x100 = 0;
+    cfg.held_radius_drift_x100 = 0;
+    int16_t x = 0, y = 0;
+
+    input_vector_transition_init(&motion, 0, 0);
+    input_stick_variation_init(&variation, 0x42u, 0);
+
+    int16_t tx, ty;
+    input_wasd_target(false, false, true, false, AXIS_MAX, 100, &tx, &ty);
+    input_vector_transition_set_target(&motion, tx, ty, 0, 110);
+
+    apply(&motion, &variation, &cfg, tx, ty, 55000, &x, &y);
+    const float halfway = magnitude(x, y) / AXIS_MAX;
+    assert(halfway > 0.45f && halfway < 0.55f);
+
+    apply(&motion, &variation, &cfg, tx, ty, 110000, &x, &y);
+    const float settled = magnitude(x, y) / AXIS_MAX;
+    assert(settled > 0.999f && settled <= 1.001f);
 }
 
 static void test_turn_sequence_and_release(void)
@@ -145,6 +171,7 @@ static void test_mid_turn_retarget_stays_in_requested_quadrant(void)
 
 int main(void)
 {
+    test_measured_attack_reaches_outer_radius_in_110ms();
     test_turn_sequence_and_release();
     test_reversal_passes_center();
     test_mid_turn_retarget_stays_in_requested_quadrant();

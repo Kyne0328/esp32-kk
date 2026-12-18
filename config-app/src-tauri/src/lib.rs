@@ -336,6 +336,9 @@ fn validate_profile(profile: &ProfileConfig) -> Result<(), String> {
         || profile.wasd_held_radius_drift_x100 > 1000
         || !(200..=1500).contains(&profile.wasd_radius_variation_pace_ms)
         || !(1..=100).contains(&profile.walk_percent)
+        || (profile.wasd_smoothing
+            && !(profile.wasd_walk_min_percent..=profile.wasd_walk_max_percent)
+                .contains(&profile.walk_percent))
         || !(1..=512).contains(&profile.mouse_scale_div)
         || profile.mouse_smoothing_ms > 500
         || profile.mouse_curve_strength > 100

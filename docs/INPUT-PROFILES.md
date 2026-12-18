@@ -4,19 +4,20 @@ The mapper is shared by the BLE and USB transports. Input shaping is based on el
 so a profile is intended to feel approximately the same at 100 Hz and 1 kHz.
 
 With WASD smoothing enabled, the left stick follows a two-dimensional rotation when
-switching between nonzero directions. Each new direction also samples a radial
-target from the active normal or walk range, and a small held-radius drift moves
-smoothly around that target. Releasing the final key ramps the magnitude back to
-exact zero. Direct reversals travel through the center, without an arbitrary spin.
-Raw mode remains instantaneous and keeps its fixed legacy walk percentage.
+switching between nonzero directions. The measured radial model treats normal
+movement and walking differently: normal movement accelerates to the configured
+outer radius, while Left Alt uses a configurable walk baseline with small held
+radial drift. Releasing the final key ramps the magnitude back to exact zero.
+Direct reversals travel through the center, without an arbitrary spin. Raw mode
+remains instantaneous and uses the same walk baseline as a fixed magnitude.
 
 ## Default profiles
 
 | Profile | WASD | Mouse EMA | Curve | ADS |
 |---|---|---:|---:|---:|
 | Raw | instant | 0 ms | linear | 100% |
-| FPS | smoothstep, 20 ms attack / 10 ms release | 50 ms | 30% | 65% |
-| Precision | smoothstep, 25 ms attack / 10 ms release | 80 ms | 55% | 55% |
+| FPS | smoothstep, 110 ms attack / 10 ms release | 50 ms | 30% | 65% |
+| Precision | smoothstep, 115 ms attack / 10 ms release | 80 ms | 55% | 55% |
 
 The compiled FPS values come from menuconfig. Precision is deliberately derived as a slightly
 softer variant. Ctrl+Alt+P cycles profiles; only the selected profile index is stored in NVS.
@@ -31,21 +32,30 @@ magnitude ramps apply on press and release. Timing uses smoothstep:
 
     f(t) = 3t^2 - 2t^3
 
-The default FPS timings and radial ranges are:
+The measured FPS defaults are:
 
-- attack: 20 ms
-- release: 10 ms
-- normal movement radius: 60–100%
-- Left Alt walk radius: 20–45%
-- held radius drift: ±1.50 percentage points
+- attack: 110 ms
+- release: 10 ms (kept configurable; release captures were not stable enough to replace it)
+- normal held radius: 100%
+- Left Alt walk baseline: 45%
+- walk lower/upper safety clamps: 20–80%
+- walk held-radius drift: ±2.00 percentage points
 - held radius goal pace: 650 ms
+- opening variation maximum: 6.50°
+- opening settling: 200 ms
+- turn-radius pull-in: 0%
 
 A direction change in the middle of a transition starts from the current value rather than
-restarting at zero. Smoothed profiles sample a fresh radius for each new WASD direction.
-The radius then eases toward nearby held goals rather than changing independently every
-report. Diagonal vectors are scaled radially, so an 80% W+D target still has an overall
-magnitude of 80%, not 80% on each axis. Raw mode does not use radial variation; its
-`walk_percent` setting remains a fixed Left-Alt magnitude.
+restarting at zero. Normal movement no longer samples a random 60–100% radius; repeated
+full-run controller captures stayed at the outer edge. Walking no longer samples a wide
+per-move range either: `walk_percent` is the user-selected baseline and the radial drift
+layer makes only small smooth corrections around it. Diagonal vectors are scaled radially,
+so a 45% W+D walk target still has an overall magnitude of 45%, not 45% on each axis.
+
+The 110 ms attack, 6.50° opening cap, 200 ms settling, saturated normal radius, zero turn
+pull-in, and approximately ±2% walk held drift are measurement-driven defaults. Release
+timing and spring rebound remain intentionally unmodeled because repeated sessions differed
+too much to justify treating them as fixed controller constants.
 
 Opening angular variation now starts at the sampled per-move offset and decays toward zero;
 the response filter keeps the actual stick path continuous. Releasing the final movement key
@@ -53,8 +63,7 @@ preserves the current angular offset while it decays, instead of snapping the he
 the exact cardinal/diagonal before the radius reaches center.
 
 `APP_WASD_TURN_PULL_IN_PERCENT` adds deterministic radius loss during non-reversal turns.
-Its factory default is **0** because the amount should come from a real-controller turn capture,
-not a guessed value. `scripts/analyze_stick_physics.py --scenario turn` reports a suggested
+Its factory default remains **0** because repeated turn captures showed no measurable pull-in. `scripts/analyze_stick_physics.py --scenario turn` reports a suggested
 setting when repeated measurements show a consistent inward radius change.
 
 ## Mouse/right stick

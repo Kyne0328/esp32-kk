@@ -17,6 +17,7 @@ typedef struct {
     uint8_t normal_max_percent;
     uint8_t walk_min_percent;
     uint8_t walk_max_percent;
+    uint8_t walk_baseline_percent;
     uint16_t held_radius_drift_x100;
     uint16_t radius_variation_pace_ms;
 
