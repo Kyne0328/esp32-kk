@@ -1,0 +1,417 @@
+#!/usr/bin/env python3
+"""Measure API-visible left-stick physics from controlled XInput captures.
+
+This tool is for first-party controller QA. It summarizes real-controller traces
+so firmware tuning can be based on measured behavior instead of guessed values.
+
+Examples:
+    py scripts/analyze_stick_physics.py idle.csv --scenario idle
+    py scripts/analyze_stick_physics.py run-holds.csv --scenario hold
+    py scripts/analyze_stick_physics.py press-release.csv --scenario press-release
+    py scripts/analyze_stick_physics.py outer-sweep.csv --scenario sweep
+    py scripts/analyze_stick_physics.py turns.csv --scenario turn
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import statistics
+from pathlib import Path
+
+from compare_input_traces import read_trace
+
+AXIS_MAX = 32767.0
+DIRECTIONS = (
+    "forward", "forward-right", "right", "back-right",
+    "back", "back-left", "left", "forward-left",
+)
+
+
+def percentile(values: list[float], q: float) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    index = max(0, min(len(ordered) - 1, math.ceil(q * len(ordered)) - 1))
+    return ordered[index]
+
+
+def rounded(value: float | None, digits: int = 3) -> float | None:
+    return None if value is None else round(value, digits)
+
+
+def radius_percent(x: int, y: int) -> float:
+    return math.hypot(float(x), float(y)) * 100.0 / AXIS_MAX
+
+
+def angle_deg(x: int, y: int) -> float | None:
+    if x == 0 and y == 0:
+        return None
+    # Controller convention used by the simulator: forward is 0 degrees.
+    return math.degrees(math.atan2(float(x), -float(y))) % 360.0
+
+
+def shortest_angle_delta(right: float, left: float) -> float:
+    return (right - left + 180.0) % 360.0 - 180.0
+
+
+def circular_stats(angles: list[float]) -> tuple[float | None, float | None]:
+    if not angles:
+        return None, None
+    radians = [math.radians(value) for value in angles]
+    mean_sin = statistics.fmean(math.sin(value) for value in radians)
+    mean_cos = statistics.fmean(math.cos(value) for value in radians)
+    mean = math.degrees(math.atan2(mean_sin, mean_cos)) % 360.0
+    resultant = min(1.0, math.hypot(mean_sin, mean_cos))
+    if resultant <= 1e-12:
+        return mean, 180.0
+    std = math.degrees(math.sqrt(max(0.0, -2.0 * math.log(resultant))))
+    return mean, std
+
+
+def extract_samples(rows: list[dict[str, int | None]]) -> list[dict[str, float | int]]:
+    samples: list[dict[str, float | int]] = []
+    for row in rows:
+        if not row["connected"]:
+            continue
+        x = int(row["lx"])
+        y = int(row["ly"])
+        samples.append({
+            "time_ns": int(row["time_ns"]),
+            "x": x,
+            "y": y,
+            "radius": radius_percent(x, y),
+            "angle": angle_deg(x, y),
+        })
+    if not samples:
+        raise ValueError("trace contains no connected XInput samples")
+    return samples
+
+
+def summarize_values(values: list[float]) -> dict:
+    return {
+        "count": len(values),
+        "min": rounded(min(values) if values else None),
+        "p05": rounded(percentile(values, 0.05)),
+        "p50": rounded(percentile(values, 0.50)),
+        "p95": rounded(percentile(values, 0.95)),
+        "p99": rounded(percentile(values, 0.99)),
+        "max": rounded(max(values) if values else None),
+        "mean": rounded(statistics.fmean(values) if values else None),
+        "std": rounded(statistics.pstdev(values) if len(values) > 1 else 0.0 if values else None),
+    }
+
+
+def active_runs(samples: list[dict[str, float | int]], threshold: float) -> list[tuple[int, int]]:
+    runs: list[tuple[int, int]] = []
+    start: int | None = None
+    for index, sample in enumerate(samples):
+        active = float(sample["radius"]) >= threshold
+        if active and start is None:
+            start = index
+        elif not active and start is not None:
+            runs.append((start, index - 1))
+            start = None
+    if start is not None:
+        runs.append((start, len(samples) - 1))
+    return runs
+
+
+def duration_ms(samples: list[dict[str, float | int]], start: int, end: int) -> float:
+    return (int(samples[end]["time_ns"]) - int(samples[start]["time_ns"])) / 1_000_000.0
+
+
+def analyze_idle(samples: list[dict[str, float | int]]) -> dict:
+    xs = [float(sample["x"]) for sample in samples]
+    ys = [float(sample["y"]) for sample in samples]
+    radii = [float(sample["radius"]) for sample in samples]
+    p99 = percentile(radii, 0.99) or 0.0
+    return {
+        "scenario": "idle",
+        "center_x_raw": summarize_values(xs),
+        "center_y_raw": summarize_values(ys),
+        "center_radius_percent": summarize_values(radii),
+        "recommendations": {
+            "minimum_safe_inner_deadzone_percent": round(min(20.0, p99 + 0.25), 2),
+        },
+        "interpretation": (
+            "Use the center-radius p99 as a noise floor, not as proof of sensor resolution. "
+            "Repeat after controller warm-up and after reconnecting."
+        ),
+    }
+
+
+def trim_run(samples: list[dict[str, float | int]], start: int, end: int,
+             trim_fraction: float = 0.20) -> tuple[int, int]:
+    if end <= start:
+        return start, end
+    start_t = int(samples[start]["time_ns"])
+    end_t = int(samples[end]["time_ns"])
+    span = end_t - start_t
+    low = start_t + int(span * trim_fraction)
+    high = end_t - int(span * trim_fraction)
+    left = start
+    right = end
+    while left < end and int(samples[left]["time_ns"]) < low:
+        left += 1
+    while right > left and int(samples[right]["time_ns"]) > high:
+        right -= 1
+    return left, right
+
+
+def analyze_hold(samples: list[dict[str, float | int]],
+                 active_threshold: float = 15.0,
+                 min_hold_ms: float = 500.0) -> dict:
+    holds = []
+    for start, end in active_runs(samples, active_threshold):
+        if duration_ms(samples, start, end) < min_hold_ms:
+            continue
+        steady_start, steady_end = trim_run(samples, start, end)
+        steady = samples[steady_start:steady_end + 1]
+        radii = [float(sample["radius"]) for sample in steady]
+        angles = [
+            float(sample["angle"]) for sample in steady
+            if sample["angle"] is not None
+        ]
+        mean_angle, angle_std = circular_stats(angles)
+        p05 = percentile(radii, 0.05)
+        p95 = percentile(radii, 0.95)
+        holds.append({
+            "duration_ms": rounded(duration_ms(samples, start, end)),
+            "radius_percent": summarize_values(radii),
+            "mean_angle_deg": rounded(mean_angle),
+            "angle_circular_std_deg": rounded(angle_std),
+            "half_p05_p95_radius_span_percent": rounded(
+                ((p95 or 0.0) - (p05 or 0.0)) / 2.0
+            ),
+        })
+    if not holds:
+        raise ValueError("no hold segments met the active threshold/minimum duration")
+
+    medians = [float(hold["radius_percent"]["p50"]) for hold in holds]
+    radial_drifts = [float(hold["half_p05_p95_radius_span_percent"]) for hold in holds]
+    angular_drifts = [
+        float(hold["angle_circular_std_deg"]) for hold in holds
+        if hold["angle_circular_std_deg"] is not None
+    ]
+    lower = percentile(medians, 0.10) or min(medians)
+    upper = percentile(medians, 0.90) or max(medians)
+    held_drift = statistics.median(radial_drifts)
+    return {
+        "scenario": "hold",
+        "hold_count": len(holds),
+        "holds": holds,
+        "hold_radius_medians_percent": summarize_values(medians),
+        "recommendations": {
+            "observed_radius_range_p10_p90_percent": [
+                round(lower, 2), round(upper, 2)
+            ],
+            "held_radius_drift_x100": int(round(held_drift * 100.0)),
+            "held_angle_circular_std_deg": rounded(
+                statistics.median(angular_drifts) if angular_drifts else None
+            ),
+        },
+        "interpretation": (
+            "Capture separate comfortable-run and deliberate-walk sessions. "
+            "Do not combine them into one range unless that is actually how you use the stick."
+        ),
+    }
+
+
+def crossing_time(samples: list[dict[str, float | int]], indices: range,
+                  threshold: float, at_or_above: bool) -> int | None:
+    for index in indices:
+        value = float(samples[index]["radius"])
+        if (value >= threshold) == at_or_above:
+            return int(samples[index]["time_ns"])
+    return None
+
+
+def analyze_press_release(samples: list[dict[str, float | int]],
+                          active_threshold: float = 5.0,
+                          min_peak_percent: float = 20.0) -> dict:
+    cycles = []
+    runs = active_runs(samples, active_threshold)
+    for run_index, (start, end) in enumerate(runs):
+        peak_index = max(range(start, end + 1),
+                         key=lambda i: float(samples[i]["radius"]))
+        peak = float(samples[peak_index]["radius"])
+        if peak < min_peak_percent:
+            continue
+        rise10 = crossing_time(samples, range(start, peak_index + 1), peak * 0.10, True)
+        rise90 = crossing_time(samples, range(start, peak_index + 1), peak * 0.90, True)
+
+        search_end = (runs[run_index + 1][0] - 1
+                      if run_index + 1 < len(runs) else len(samples) - 1)
+        fall90: int | None = None
+        for index in range(peak_index, search_end + 1):
+            if float(samples[index]["radius"]) < peak * 0.90:
+                fall90 = int(samples[max(peak_index, index - 1)]["time_ns"])
+                break
+        fall10 = crossing_time(samples, range(peak_index, search_end + 1),
+                               peak * 0.10, False)
+
+        attack_ms = ((rise90 - rise10) / 1_000_000.0
+                     if rise10 is not None and rise90 is not None and rise90 >= rise10
+                     else None)
+        release_ms = ((fall10 - fall90) / 1_000_000.0
+                      if fall90 is not None and fall10 is not None and fall10 >= fall90
+                      else None)
+        cycles.append({
+            "peak_radius_percent": rounded(peak),
+            "attack_10_to_90_ms": rounded(attack_ms),
+            "release_90_to_10_ms": rounded(release_ms),
+        })
+
+    attacks = [float(c["attack_10_to_90_ms"]) for c in cycles
+               if c["attack_10_to_90_ms"] is not None]
+    releases = [float(c["release_90_to_10_ms"]) for c in cycles
+                if c["release_90_to_10_ms"] is not None]
+    if not cycles:
+        raise ValueError("no press/release cycles reached the minimum peak")
+
+    return {
+        "scenario": "press-release",
+        "cycle_count": len(cycles),
+        "cycles": cycles,
+        "attack_10_to_90_ms": summarize_values(attacks),
+        "release_90_to_10_ms": summarize_values(releases),
+        "recommendations": {
+            "measured_attack_ms_p50": rounded(statistics.median(attacks) if attacks else None),
+            "measured_release_ms_p50": rounded(statistics.median(releases) if releases else None),
+        },
+        "interpretation": (
+            "These are hand-motion timings observed through XInput, not USB endpoint latency. "
+            "Repeat many presses instead of tuning from one movement."
+        ),
+    }
+
+
+def analyze_sweep(samples: list[dict[str, float | int]],
+                  active_threshold: float = 30.0) -> dict:
+    bins: dict[str, list[float]] = {name: [] for name in DIRECTIONS}
+    for sample in samples:
+        radius = float(sample["radius"])
+        angle = sample["angle"]
+        if radius < active_threshold or angle is None:
+            continue
+        index = int(round(float(angle) / 45.0)) % 8
+        bins[DIRECTIONS[index]].append(radius)
+
+    sectors = {
+        name: summarize_values(values)
+        for name, values in bins.items()
+        if values
+    }
+    outer = [
+        float(summary["p95"])
+        for summary in sectors.values()
+        if summary["p95"] is not None
+    ]
+    if len(outer) < 4:
+        raise ValueError("sweep did not cover enough directions")
+
+    return {
+        "scenario": "sweep",
+        "sectors": sectors,
+        "outer_radius_p95_percent": summarize_values(outer),
+        "outer_shape_asymmetry_percent": rounded(max(outer) - min(outer)),
+        "interpretation": (
+            "A slow outer-edge circle reveals direction-dependent saturation or gate shape. "
+            "Large asymmetry should be measured repeatedly before modeling it."
+        ),
+    }
+
+
+def analyze_turn(samples: list[dict[str, float | int]],
+                 active_threshold: float = 30.0,
+                 steady_dps: float = 30.0,
+                 turn_dps: float = 120.0) -> dict:
+    steady_radii: list[float] = []
+    turning_radii: list[float] = []
+    angular_speeds: list[float] = []
+
+    previous = None
+    for sample in samples:
+        if float(sample["radius"]) < active_threshold or sample["angle"] is None:
+            previous = None
+            continue
+        if previous is None:
+            previous = sample
+            continue
+
+        dt = (int(sample["time_ns"]) - int(previous["time_ns"])) / 1_000_000_000.0
+        if dt <= 0.0002 or dt > 0.100:
+            previous = sample
+            continue
+        speed = abs(shortest_angle_delta(float(sample["angle"]),
+                                         float(previous["angle"]))) / dt
+        angular_speeds.append(speed)
+        radius = (float(sample["radius"]) + float(previous["radius"])) / 2.0
+        if speed <= steady_dps:
+            steady_radii.append(radius)
+        elif speed >= turn_dps:
+            turning_radii.append(radius)
+        previous = sample
+
+    if not steady_radii or not turning_radii:
+        raise ValueError(
+            "turn capture needs both steady holds and clear direction changes"
+        )
+
+    steady = statistics.median(steady_radii)
+    turning = statistics.median(turning_radii)
+    pull_in = max(0.0, steady - turning)
+    suggested = int(round(min(25.0, pull_in)))
+    return {
+        "scenario": "turn",
+        "angular_speed_deg_s": summarize_values(angular_speeds),
+        "steady_radius_percent": summarize_values(steady_radii),
+        "turning_radius_percent": summarize_values(turning_radii),
+        "measured_turn_pull_in_percentage_points": rounded(pull_in),
+        "recommendations": {
+            "APP_WASD_TURN_PULL_IN_PERCENT": suggested,
+        },
+        "interpretation": (
+            "The recommendation compares radius during fast heading changes with radius "
+            "during steady holds. Leave firmware pull-in at 0 if repeated captures do not "
+            "show a consistent positive difference."
+        ),
+    }
+
+
+ANALYZERS = {
+    "idle": analyze_idle,
+    "hold": analyze_hold,
+    "press-release": analyze_press_release,
+    "sweep": analyze_sweep,
+    "turn": analyze_turn,
+}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("trace", type=Path)
+    parser.add_argument("--scenario", choices=ANALYZERS, required=True)
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+
+    rows = read_trace(args.trace)
+    samples = extract_samples(rows)
+    report = ANALYZERS[args.scenario](samples)
+    report["source"] = str(args.trace)
+    report["caveat"] = (
+        "XInput exposes Windows-observed controller state. Use these measurements "
+        "to tune an owned test device, not to infer hardware identity."
+    )
+    rendered = json.dumps(report, indent=2)
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(rendered + "\n", encoding="utf-8")
+        print(f"Wrote {args.output}")
+    else:
+        print(rendered)
+
+
+if __name__ == "__main__":
+    main()
