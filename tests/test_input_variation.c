@@ -9,14 +9,15 @@
 static input_stick_variation_config_t base_config(void)
 {
     return (input_stick_variation_config_t){
-        .opening_variation_x100 = 0,
-        .settle_ms = 900,
+        .opening_variation_x100 = 650,
+        .settle_ms = 200,
         .held_drift_x100 = 0,
         .variation_pace_ms = 750,
-        .normal_min_percent = 60,
+        .normal_min_percent = 100,
         .normal_max_percent = 100,
         .walk_min_percent = 20,
-        .walk_max_percent = 45,
+        .walk_max_percent = 80,
+        .walk_baseline_percent = 45,
         .held_radius_drift_x100 = 0,
         .radius_variation_pace_ms = 650,
         .turn_pull_in_percent = 0,
@@ -42,27 +43,21 @@ static void test_disabled_is_passthrough(void)
     assert(y == -23456);
 }
 
-static void test_per_move_normal_radius_stays_in_range(void)
+static void test_normal_radius_stays_at_outer_saturation(void)
 {
     input_stick_variation_t state;
     input_stick_variation_config_t config = base_config();
     input_stick_variation_init(&state, 0x12345678u, 0);
 
-    int16_t samples[8] = {0};
-    int distinct = 0;
     int64_t now = 1000;
-
     for (int i = 0; i < 8; ++i) {
         int16_t x = AXIS_MAX;
         int16_t y = 0;
         input_stick_variation_apply(&state, true, false, AXIS_MAX, 0,
                                     &config, now, AXIS_MAX, &x, &y);
-        const float percent = magnitude_percent(x, y);
-        assert(percent >= 59.9f && percent <= 100.1f);
-        samples[i] = x;
-        for (int j = 0; j < i; ++j) {
-            if (samples[j] != samples[i]) distinct = 1;
-        }
+        assert(magnitude_percent(x, y) >= 99.9f);
+        assert(magnitude_percent(x, y) <= 100.1f);
+        assert(fabsf(state.move_radius_percent - 100.0f) < 0.001f);
 
         x = 0;
         y = 0;
@@ -72,8 +67,6 @@ static void test_per_move_normal_radius_stays_in_range(void)
         assert(x == 0 && y == 0);
         now += 1000;
     }
-
-    assert(distinct);
 }
 
 static void test_walk_radius_stays_in_range(void)
@@ -89,7 +82,8 @@ static void test_walk_radius_stays_in_range(void)
         input_stick_variation_apply(&state, true, true, 0, -AXIS_MAX,
                                     &config, now, AXIS_MAX, &x, &y);
         const float percent = magnitude_percent(x, y);
-        assert(percent >= 19.9f && percent <= 45.1f);
+        assert(percent >= 44.9f && percent <= 45.1f);
+        assert(fabsf(state.move_radius_percent - 45.0f) < 0.001f);
         assert(y <= 0);
 
         x = 0;
@@ -99,19 +93,39 @@ static void test_walk_radius_stays_in_range(void)
     }
 }
 
-static void test_held_radius_moves_smoothly_inside_bounds(void)
+static void test_walk_held_radius_moves_smoothly_around_baseline(void)
 {
     input_stick_variation_t state;
     input_stick_variation_config_t config = base_config();
-    config.normal_min_percent = 70;
-    config.normal_max_percent = 90;
-    config.held_radius_drift_x100 = 500;
+    config.held_radius_drift_x100 = 200;
     config.radius_variation_pace_ms = 200;
     input_stick_variation_init(&state, 0x0badc0deu, 0);
 
-    float first = 0.0f;
     float min_seen = 101.0f;
     float max_seen = -1.0f;
+
+    for (int i = 0; i <= 30; ++i) {
+        int16_t x = AXIS_MAX;
+        int16_t y = 0;
+        input_stick_variation_apply(&state, true, true, AXIS_MAX, 0,
+                                    &config, (int64_t)i * 100000,
+                                    AXIS_MAX, &x, &y);
+        const float percent = magnitude_percent(x, y);
+        if (percent < min_seen) min_seen = percent;
+        if (percent > max_seen) max_seen = percent;
+        assert(percent >= 42.9f && percent <= 47.1f);
+    }
+
+    assert(max_seen - min_seen > 0.05f);
+}
+
+static void test_normal_radius_ignores_walk_drift(void)
+{
+    input_stick_variation_t state;
+    input_stick_variation_config_t config = base_config();
+    config.held_radius_drift_x100 = 500;
+    config.radius_variation_pace_ms = 200;
+    input_stick_variation_init(&state, 0x5eedu, 0);
 
     for (int i = 0; i <= 20; ++i) {
         int16_t x = AXIS_MAX;
@@ -119,15 +133,10 @@ static void test_held_radius_moves_smoothly_inside_bounds(void)
         input_stick_variation_apply(&state, true, false, AXIS_MAX, 0,
                                     &config, (int64_t)i * 100000,
                                     AXIS_MAX, &x, &y);
-        const float percent = magnitude_percent(x, y);
-        if (i == 0) first = percent;
-        if (percent < min_seen) min_seen = percent;
-        if (percent > max_seen) max_seen = percent;
-        assert(percent >= 69.9f && percent <= 90.1f);
+        assert(magnitude_percent(x, y) >= 99.9f);
+        assert(magnitude_percent(x, y) <= 100.1f);
+        assert(state.radius_goal_offset_percent == 0.0f);
     }
-
-    assert(max_seen - min_seen > 0.05f);
-    assert(fabsf(max_seen - first) > 0.01f || fabsf(min_seen - first) > 0.01f);
 }
 
 static void test_walk_toggle_resamples_radius_without_reopening_angle(void)
@@ -153,7 +162,7 @@ static void test_walk_toggle_resamples_radius_without_reopening_angle(void)
     assert(state.move_offset_deg == opening);
     assert(state.move_at_us == move_at);
     assert(state.move_radius_percent != normal_radius);
-    assert(state.move_radius_percent >= 20.0f && state.move_radius_percent <= 45.0f);
+    assert(fabsf(state.move_radius_percent - 45.0f) < 0.001f);
 }
 
 static void test_opening_is_largest_early_then_settles(void)
@@ -304,9 +313,10 @@ static void test_angular_variation_preserves_requested_quadrant(void)
 int main(void)
 {
     test_disabled_is_passthrough();
-    test_per_move_normal_radius_stays_in_range();
+    test_normal_radius_stays_at_outer_saturation();
     test_walk_radius_stays_in_range();
-    test_held_radius_moves_smoothly_inside_bounds();
+    test_walk_held_radius_moves_smoothly_around_baseline();
+    test_normal_radius_ignores_walk_drift();
     test_walk_toggle_resamples_radius_without_reopening_angle();
     test_opening_is_largest_early_then_settles();
     test_release_angle_decays_without_snap();
