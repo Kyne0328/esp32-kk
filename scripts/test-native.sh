@@ -19,6 +19,12 @@ cc -std=c11 -Wall -Wextra -Werror -I"$root/firmware/main" \
 "$out"
 rm -f "$out"
 
+out="$root/.native-test-right-stick"
+cc -std=c11 -Wall -Wextra -Werror -I"$root/firmware/main" \
+  "$root/firmware/main/input_right_stick.c" "$root/tests/test_input_right_stick.c" -lm -o "$out"
+"$out"
+rm -f "$out"
+
 out="$root/.native-test-wasd-pipeline"
 cc -std=c11 -Wall -Wextra -Werror -I"$root/firmware/main" \
   "$root/firmware/main/input_curve.c" "$root/firmware/main/input_variation.c" \
