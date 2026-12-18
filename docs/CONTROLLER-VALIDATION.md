@@ -12,8 +12,10 @@ measurements prove hardware equivalence.
 2. Disconnect the real controller. Connect the USB or BLE bridge, repeat the
    **same** sequence and use the correct XInput slot:
    `py scripts/capture_xinput.py --slot 0 --seconds 60 --output bridge.csv`.
-3. Generate a JSON report:
+3. Generate a low-level trace summary:
    `py scripts/compare_input_traces.py real.csv bridge.csv --output comparison.json`.
+4. Generate gameplay-trajectory statistics:
+   `py scripts/analyze_gameplay_statistics.py real.csv bridge.csv --output gameplay-stats.json`.
 
 Run separate captures for idle, held directions, W -> W+D -> D, stick sweeps,
 analog trigger press/release, sharp mouse movements, and USB/BLE reconnect.
@@ -34,6 +36,31 @@ powershell -ExecutionPolicy Bypass -File scripts/capture_controller_physics.ps1 
 It records raw XInput CSV files and generates JSON reports with
 `scripts/analyze_stick_physics.py`. Keep the real controller's calibration and response
 settings unchanged across the entire capture set.
+
+## Gameplay-statistics interpretation
+
+`analyze_gameplay_statistics.py` compares left- and right-stick behavior at the trajectory
+level. It reports:
+
+- center and outer-radius dwell;
+- radius distributions;
+- 8-spoke and cardinal angle concentration;
+- radial/angular velocity;
+- vector acceleration and jerk;
+- X/Y reversal rates;
+- coarse transition entropy;
+- autocorrelation at 100, 250, 500, 750 and 1000 ms;
+- Jensen-Shannon and Wasserstein-style distances between traces.
+
+Use several genuine-controller gameplay sessions as the reference envelope. A bridge trace being
+different from one real session is not evidence of cheating, and minimizing these distances is
+not a production objective. The metrics are regression evidence for translation quality and
+anti-cheat false-positive analysis.
+
+The eight-direction concentration metric needs special care: sustained WASD has only eight
+digital movement intents by construction. Stateful dynamics make transitions continuous but do
+not invent analog intent that the keyboard did not supply. Treat this feature as context, not a
+standalone detector.
 
 ## Interpreting data correctly
 
