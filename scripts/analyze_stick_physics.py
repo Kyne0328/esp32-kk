@@ -235,7 +235,8 @@ def crossing_time(samples: list[dict[str, float | int]], indices: range,
 def analyze_press_release(samples: list[dict[str, float | int]],
                           active_threshold: float = 5.0,
                           primary_threshold: float = 70.0,
-                          min_primary_hold_ms: float = 300.0) -> dict:
+                          min_primary_hold_ms: float = 300.0,
+                          rebound_threshold: float = 5.0) -> dict:
     # Require a sustained high-radius hold so short release/rebound lobes are
     # not misclassified as fresh intentional presses.
     primary_holds = [
@@ -325,7 +326,7 @@ def analyze_press_release(samples: list[dict[str, float | int]],
 
             crossing = next(
                 (position for position, point in enumerate(projection)
-                 if point[1] <= 0.0),
+                 if point[1] <= -rebound_threshold),
                 None,
             )
             if crossing is not None:
