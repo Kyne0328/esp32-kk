@@ -1,4 +1,4 @@
-/* USB XInput gamepad (Xbox 360 wired) - see usb_pad.h for why this model and not the Series X. */
+/* USB gamepad: GameSir Cyclone 2 wired XInput identity with its auxiliary HID interface. */
 
 #include "usb_pad.h"
 #include "xinput_report.h"
@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
@@ -19,100 +20,120 @@ static const char *TAG = "usb_pad";
 /* ------------------------------------------------------------------ descriptors */
 
 /*
- * Byte-exact from a Wireshark capture of a genuine Microsoft Xbox 360 wired controller
- * (partsnotincluded.com, "Understanding the Xbox 360 Wired Controller's USB Data"), and
- * cross-checked against the Linux xpad driver, which matches on
- * bInterfaceClass 0xFF / bInterfaceSubClass 93 (0x5D) / bInterfaceProtocol 1.
+ * Default USB identity: GameSir Cyclone 2 wired XInput mode, captured from the
+ * owner's 3537:1053 / bcdDevice 0x0352 controller. The device is a composite:
  *
- * ONE DELIBERATE DEVIATION: the real pad reports bMaxPacketSize0 = 8, we report 64.
- * TinyUSB's control endpoint is CFG_TUD_ENDPOINT0_SIZE (64 by default) and the descriptor
- * has to agree with the hardware or enumeration breaks. Windows reads the value rather than
- * assuming one, and xusb22.inf matches on VID/PID only, so this is safe. If a host ever
- * objects, the fix is to force CFG_TUD_ENDPOINT0_SIZE to 8 and put 8 here.
+ *   interface 0  FF/5D/01 XUSB, EP 0x82 IN (1 ms), EP 0x02 OUT (8 ms)
+ *   interface 1  HID 1.10, EP 0x84 IN (1 ms), EP 0x04 OUT (5 ms)
+ *
+ * The configuration descriptor below is the captured 80-byte layout. The 214-byte
+ * HID report descriptor is the public GameSir descriptor independently documented
+ * for Cyclone 2 3537:1053; it exposes keyboard/consumer/mouse collections plus the
+ * vendor 0xFFF0 channel with report IDs 0x0F, 0x10 and 0x12.
  */
-#define XINPUT_EP_IN  0x81
-#define XINPUT_EP_OUT 0x01
-
+#define XINPUT_EP_IN       0x82
+#define XINPUT_EP_OUT      0x02
+#define XINPUT_EP_SIZE     32
 #define XINPUT_IN_REPORT_LEN XINPUT_WIRE_REPORT_LEN
-#define XINPUT_EP_SIZE        32
+
+#define CYCLONE_HID_EP_IN       0x84
+#define CYCLONE_HID_EP_OUT      0x04
+#define CYCLONE_HID_EP_SIZE     64
+#define CYCLONE_HID_REPORT_SIZE 64
+#define CYCLONE_HID_PAYLOAD_LEN 63
+#define CYCLONE_REPORT_RESPONSE 0x10
+#define CYCLONE_REPORT_STATE    0x12
+#define CYCLONE_REPORT_COMMAND  0x0F
+#define CYCLONE_STREAM_TIMEOUT_US 2000000LL
 
 static const tusb_desc_device_t s_device_desc = {
     .bLength = sizeof(tusb_desc_device_t),
     .bDescriptorType = TUSB_DESC_DEVICE,
     .bcdUSB = 0x0200,
-    .bDeviceClass = 0xFF,
-    .bDeviceSubClass = 0xFF,
-    .bDeviceProtocol = 0xFF,
-    .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
-    .idVendor = 0x045E,
-    .idProduct = 0x028E,
-    .bcdDevice = 0x0114,
-    .iManufacturer = 0x01,
+    .bDeviceClass = 0x00,
+    .bDeviceSubClass = 0x00,
+    .bDeviceProtocol = 0x00,
+    .bMaxPacketSize0 = 0x40,
+    .idVendor = 0x3537,
+    .idProduct = 0x1053,
+    .bcdDevice = 0x0352,
+    .iManufacturer = 0x00,
     .iProduct = 0x02,
     .iSerialNumber = 0x03,
     .bNumConfigurations = 0x01,
 };
 
-/*
- * Only interface 0 (control data) is declared. The real pad has four - headset, an unknown
- * one, and the Xbox Security Method - none of which Windows needs to bind XInput, and the
- * security interface is not implemented by the Windows driver anyway (it has no endpoints).
- * Declaring one interface also keeps us inside the S3's endpoint budget.
- *
- * The 17-byte descriptor of type 0x21 is NOT optional folklore: it repeats the endpoint
- * addresses and their payload sizes, and the source above reports that changing the endpoint
- * numbers in the endpoint descriptors WITHOUT changing them here stops the Windows driver
- * from communicating. So it is kept verbatim, with 0x81/0x14 and 0x01/0x08 in place.
- */
-#define XINPUT_CONFIG_TOTAL_LEN (9 + 9 + 17 + 7 + 7)
+#define XINPUT_CONFIG_TOTAL_LEN 80
 
 static const uint8_t s_config_desc[] = {
-    /* Configuration */
-    0x09, TUSB_DESC_CONFIGURATION,
-    U16_TO_U8S_LE(XINPUT_CONFIG_TOTAL_LEN),
-    0x01,        /* bNumInterfaces - 1 here, 4 on the real pad */
-    0x01,        /* bConfigurationValue */
-    0x00,        /* iConfiguration */
-    0xA0,        /* bmAttributes: bus powered + remote wakeup, as the real pad reports */
-    0xFA,        /* bMaxPower: 500 mA, as the real pad reports */
+    /* Configuration: 80 B, 2 interfaces, bus-powered, 500 mA. */
+    0x09, TUSB_DESC_CONFIGURATION, 0x50, 0x00,
+    0x02, 0x01, 0x00, 0x80, 0xFA,
 
-    /* Interface 0: control data */
+    /* Interface 0: XUSB. */
     0x09, TUSB_DESC_INTERFACE,
-    0x00,        /* bInterfaceNumber */
-    0x00,        /* bAlternateSetting */
-    0x02,        /* bNumEndpoints */
-    0xFF,        /* bInterfaceClass  - vendor specific */
-    0x5D,        /* bInterfaceSubClass */
-    0x01,        /* bInterfaceProtocol - 1 = wired (129 would be wireless) */
-    0x00,        /* iInterface */
+    0x00, 0x00, 0x02, 0xFF, 0x5D, 0x01, 0x00,
 
-    /* Vendor descriptor 0x21 (17 B), verbatim from the real controller */
-    0x11, 0x21,
-    0x00, 0x01, 0x01, 0x25,
-    XINPUT_EP_IN,           /* endpoint that carries control data to the host */
-    XINPUT_IN_REPORT_LEN,   /* its payload size, 0x14 = 20 */
-    0x00, 0x00, 0x00, 0x00, 0x13,
-    XINPUT_EP_OUT,          /* endpoint that carries rumble and LED from the host */
-    0x08,                   /* its payload size */
-    0x00, 0x00,
+    /* Cyclone 2 vendor descriptor 0x21, captured byte-for-byte. */
+    0x10, 0x21, 0x10, 0x01, 0x01, 0x24, 0x82, 0x14,
+    0x03, 0x00, 0x03, 0x13, 0x02, 0x00, 0x03, 0x00,
 
-    /* Endpoint IN: 32 B interrupt. The real pad declares 4 ms (250 Hz); the interval is the one
-     * field we allow to differ, because 1 ms is the only way to get 1 kHz out of a Full Speed
-     * device and driver binding does not depend on it (APP_XINPUT_EP_INTERVAL_MS). */
+    /* XInput IN/OUT. */
     0x07, TUSB_DESC_ENDPOINT, XINPUT_EP_IN, TUSB_XFER_INTERRUPT,
-    U16_TO_U8S_LE(XINPUT_EP_SIZE), CONFIG_APP_XINPUT_EP_INTERVAL_MS,
-
-    /* Endpoint OUT: 32 B interrupt every 8 ms */
+    0x20, 0x00, CONFIG_APP_XINPUT_EP_INTERVAL_MS,
     0x07, TUSB_DESC_ENDPOINT, XINPUT_EP_OUT, TUSB_XFER_INTERRUPT,
-    U16_TO_U8S_LE(XINPUT_EP_SIZE), 0x08,
+    0x20, 0x00, 0x08,
+
+    /* Interface 1: auxiliary HID. */
+    0x09, TUSB_DESC_INTERFACE,
+    0x01, 0x00, 0x02, TUSB_CLASS_HID, 0x00, 0x00, 0x00,
+
+    /* HID 1.10, one 214-byte report descriptor. */
+    0x09, HID_DESC_TYPE_HID,
+    0x10, 0x01, 0x00, 0x01, HID_DESC_TYPE_REPORT, 0xD6, 0x00,
+
+    /* Auxiliary HID IN/OUT. */
+    0x07, TUSB_DESC_ENDPOINT, CYCLONE_HID_EP_IN, TUSB_XFER_INTERRUPT,
+    0x40, 0x00, 0x01,
+    0x07, TUSB_DESC_ENDPOINT, CYCLONE_HID_EP_OUT, TUSB_XFER_INTERRUPT,
+    0x40, 0x00, 0x05,
 };
 
-/* Strings 1..3 as the real pad reports them; index 0 is the language ID. */
+static const uint8_t s_cyclone_hid_report_desc[] = {
+    0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x85, 0x03, 0x05, 0x07, 0x19, 0xE0,
+    0x29, 0xE7, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02,
+    0x75, 0x08, 0x95, 0x01, 0x81, 0x01, 0x05, 0x07, 0x19, 0x00, 0x2A, 0xFF,
+    0x00, 0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08, 0x95, 0x0A, 0x81, 0x00,
+    0x05, 0x08, 0x19, 0x01, 0x29, 0x03, 0x25, 0x01, 0x75, 0x01, 0x95, 0x03,
+    0x91, 0x02, 0x95, 0x05, 0x91, 0x01, 0xC0, 0x06, 0x0C, 0x00, 0x09, 0x01,
+    0xA1, 0x01, 0x85, 0x02, 0x19, 0x00, 0x2B, 0xFF, 0xFF, 0x00, 0x00, 0x15,
+    0x00, 0x27, 0xFF, 0xFF, 0x00, 0x00, 0x75, 0x10, 0x95, 0x02, 0x81, 0x00,
+    0xC0, 0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x85, 0x09, 0x09, 0x01, 0xA1,
+    0x00, 0x05, 0x09, 0x19, 0x01, 0x29, 0x05, 0x15, 0x00, 0x25, 0x01, 0x95,
+    0x05, 0x75, 0x01, 0x81, 0x02, 0x95, 0x01, 0x75, 0x03, 0x81, 0x01, 0x05,
+    0x01, 0x09, 0x30, 0x09, 0x31, 0x16, 0x01, 0x80, 0x26, 0xFF, 0x7F, 0x75,
+    0x10, 0x95, 0x02, 0x81, 0x06, 0x09, 0x38, 0x15, 0x81, 0x25, 0x7F, 0x75,
+    0x08, 0x95, 0x01, 0x81, 0x06, 0x95, 0x01, 0x81, 0x03, 0xC0, 0xC0, 0x06,
+    0xF0, 0xFF, 0x09, 0x40, 0xA1, 0x01, 0x06, 0x00, 0xFF, 0x09, 0x00, 0x85,
+    0x10, 0x15, 0x00, 0x26, 0xFF, 0x00, 0x35, 0x00, 0x46, 0xFF, 0x00, 0x75,
+    0x08, 0x95, 0x3F, 0x81, 0x02, 0x85, 0x12, 0x09, 0x21, 0x95, 0x3F, 0x81,
+    0x02, 0x85, 0x0F, 0x09, 0x22, 0x95, 0x3F, 0x91, 0x02, 0xC0,
+};
+
+_Static_assert(sizeof(s_config_desc) == XINPUT_CONFIG_TOTAL_LEN,
+               "Cyclone configuration descriptor must stay 80 bytes");
+_Static_assert(sizeof(s_cyclone_hid_report_desc) == 214,
+               "Cyclone HID report descriptor must stay 214 bytes");
+
+/*
+ * String index 1 intentionally exists only as an array placeholder: the captured
+ * device descriptor has iManufacturer = 0, iProduct = 2 and iSerialNumber = 3.
+ */
 static const char *s_strings[] = {
-    (const char[]){0x09, 0x04}, /* 0x0409 English (US) */
-    "\xc2\xa9Microsoft Corporation",
-    "Controller",
-    "08FEC93",
+    (const char[]){0x09, 0x04},
+    "",
+    "Xbox 360 Controller for Windows",
+    "00006F64096B22E7",
 };
 
 /* --------------------------------------------------------------- report state */
@@ -129,6 +150,14 @@ static uint8_t s_rumble_left;
 static uint8_t s_rumble_right;
 static uint8_t s_led_pattern;
 
+static int64_t s_cyclone_stream_until_us;
+static uint8_t s_cyclone_response[CYCLONE_HID_PAYLOAD_LEN];
+static bool s_cyclone_response_pending;
+static uint8_t s_cyclone_profile_id = 1;
+#if CONFIG_APP_USB_PASSTHROUGH
+static bool s_descriptor_passthrough;
+#endif
+
 /* --------------------------------------------------- XInput class driver (TinyUSB) */
 
 static void xinput_init(void)
@@ -137,6 +166,9 @@ static void xinput_init(void)
     memset(s_report, 0, sizeof(s_report));
     s_report[0] = 0x00;                   /* message type: control surface data */
     s_report[1] = XINPUT_IN_REPORT_LEN;   /* length, 0x14 */
+    s_cyclone_stream_until_us = 0;
+    s_cyclone_response_pending = false;
+    s_cyclone_profile_id = 1;
 }
 
 static bool xinput_deinit(void)
@@ -152,6 +184,8 @@ static void xinput_reset(uint8_t rhport)
     s_rumble_left = 0;
     s_rumble_right = 0;
     s_led_pattern = 0;
+    s_cyclone_stream_until_us = 0;
+    s_cyclone_response_pending = false;
 }
 
 static uint16_t xinput_open(uint8_t rhport, tusb_desc_interface_t const *desc_intf,
@@ -164,11 +198,11 @@ static uint16_t xinput_open(uint8_t rhport, tusb_desc_interface_t const *desc_in
     }
 
     /*
-     * Consume: interface (9) + vendor 0x21 (17) + two endpoints (7 each). The vendor
+     * Consume: interface (9) + Cyclone vendor 0x21 (16) + two endpoints (7 each). The vendor
      * descriptor sits between the interface and the endpoints, so it has to be skipped
      * explicitly - tu_desc_next() walks by bLength, which handles it.
      */
-    uint16_t drv_len = sizeof(tusb_desc_interface_t) + 17 +
+    uint16_t drv_len = sizeof(tusb_desc_interface_t) + 16 +
                        2 * sizeof(tusb_desc_endpoint_t);
     TU_VERIFY(max_len >= drv_len, 0);
 
@@ -258,6 +292,210 @@ static const usbd_class_driver_t s_xinput_driver = {
     .sof = NULL,
 };
 
+
+static uint8_t cyclone_axis_u8(int16_t value, bool invert)
+{
+    int32_t v = invert ? -(int32_t)value : (int32_t)value;
+    if (v > GAMEPAD_AXIS_MAX) v = GAMEPAD_AXIS_MAX;
+    if (v < -GAMEPAD_AXIS_MAX) v = -GAMEPAD_AXIS_MAX;
+    return (uint8_t)(((int64_t)(v + GAMEPAD_AXIS_MAX) * 255 + GAMEPAD_AXIS_MAX) /
+                     (2 * GAMEPAD_AXIS_MAX));
+}
+
+static uint8_t cyclone_hat(uint8_t dpad)
+{
+    const bool up = (dpad & GAMEPAD_DPAD_UP) != 0;
+    const bool right = (dpad & GAMEPAD_DPAD_RIGHT) != 0;
+    const bool down = (dpad & GAMEPAD_DPAD_DOWN) != 0;
+    const bool left = (dpad & GAMEPAD_DPAD_LEFT) != 0;
+
+    if (up && !down && right && !left) return 1;
+    if (!up && down && right && !left) return 3;
+    if (!up && down && !right && left) return 5;
+    if (up && !down && !right && left) return 7;
+    if (up && !down && !right && !left) return 0;
+    if (!up && !down && right && !left) return 2;
+    if (!up && down && !right && !left) return 4;
+    if (!up && !down && !right && left) return 6;
+    return 8; /* neutral / contradictory */
+}
+
+static void cyclone_buttons(const gamepad_state_t *state, uint8_t out[3])
+{
+    const uint16_t btn = state->buttons;
+    out[0] = cyclone_hat(state->dpad);
+
+    if (btn & (1u << 6)) out[0] |= 0x10; /* X */
+    if (btn & (1u << 3)) out[0] |= 0x20; /* A */
+    if (btn & (1u << 5)) out[0] |= 0x40; /* B */
+    if (btn & (1u << 7)) out[0] |= 0x80; /* Y */
+
+    out[1] = 0;
+    if (btn & (1u << 8)) out[1] |= 0x01; /* LB */
+    if (btn & (1u << 9)) out[1] |= 0x02; /* RB */
+    if (state->lt) out[1] |= 0x04;
+    if (state->rt) out[1] |= 0x08;
+    if (btn & (1u << 10)) out[1] |= 0x10; /* View */
+    if (btn & (1u << 11)) out[1] |= 0x20; /* Menu */
+    if (btn & (1u << 4)) out[1] |= 0x40; /* LS */
+    if (btn & (1u << 2)) out[1] |= 0x80; /* RS */
+
+    out[2] = 0; /* Home/Share/L4/R4/M are not produced by the mapper. */
+}
+
+static void cyclone_queue_response(const uint8_t *data, size_t len)
+{
+    memset(s_cyclone_response, 0, sizeof(s_cyclone_response));
+    if (len > sizeof(s_cyclone_response)) len = sizeof(s_cyclone_response);
+    if (data && len) memcpy(s_cyclone_response, data, len);
+    s_cyclone_response_pending = true;
+}
+
+static void cyclone_handle_command(const uint8_t *payload, size_t len)
+{
+    if (!payload || len == 0) return;
+
+    switch (payload[0]) {
+    case 0xF2: /* heartbeat: enables report 0x12 for ~2 s on the captured wired unit */
+        s_cyclone_stream_until_us = esp_timer_get_time() + CYCLONE_STREAM_TIMEOUT_US;
+        break;
+
+    case 0x20: /* documented GameSir rumble command: 20 66 55 LL RR */
+        if (len >= 5 && payload[1] == 0x66 && payload[2] == 0x55) {
+            s_rumble_left = payload[3];
+            s_rumble_right = payload[4];
+        }
+        break;
+
+    case 0x07: { /* Set Profile -> 0x10/0x06 ACK */
+        if (len >= 2 && payload[1] >= 1 && payload[1] <= 4) {
+            s_cyclone_profile_id = payload[1];
+        }
+        const uint8_t ack[] = {0x06};
+        cyclone_queue_response(ack, sizeof(ack));
+        break;
+    }
+
+    case 0x0B: { /* Get Profile -> 0x10/0x0C <profile> */
+        const uint8_t reply[] = {0x0C, s_cyclone_profile_id};
+        cyclone_queue_response(reply, sizeof(reply));
+        break;
+    }
+
+    case 0x03: { /* Write Register -> documented generic ACK. */
+        const uint8_t ack[] = {0x06};
+        cyclone_queue_response(ack, sizeof(ack));
+        break;
+    }
+
+    default:
+        /* Register contents and firmware-specific commands are intentionally not invented. */
+        break;
+    }
+}
+
+static void cyclone_build_state_report(const gamepad_state_t *state,
+                                       uint8_t payload[CYCLONE_HID_PAYLOAD_LEN])
+{
+    memset(payload, 0, CYCLONE_HID_PAYLOAD_LEN);
+
+    payload[0] = cyclone_axis_u8(state->lx, false);
+    payload[1] = cyclone_axis_u8(state->ly, true);
+    payload[2] = cyclone_axis_u8(state->rx, false);
+    payload[3] = cyclone_axis_u8(state->ry, true);
+    cyclone_buttons(state, &payload[4]);
+    payload[7] = state->lt;
+    payload[8] = state->rt;
+
+    /* Public Cyclone research identifies this as a 16-bit timestamp in 5.33 us units. */
+    const uint16_t sensor_tick =
+        (uint16_t)(((uint64_t)esp_timer_get_time() * 3u) / 16u);
+    payload[9] = (uint8_t)(sensor_tick & 0xFF);
+    payload[10] = (uint8_t)(sensor_tick >> 8);
+
+    /*
+     * Bytes 12..23 are IMU values on the real controller. The bridge has no IMU,
+     * so they remain neutral rather than fabricating sensor noise.
+     *
+     * Bytes 53..61 are the raw/unconfigured controls. The bridge has no second
+     * remap/deadzone layer, therefore its raw values are the same controls.
+     */
+    payload[53] = payload[0];
+    payload[54] = payload[1];
+    payload[55] = payload[2];
+    payload[56] = payload[3];
+    payload[57] = payload[4];
+    payload[58] = payload[5];
+    payload[59] = payload[6];
+    payload[60] = state->lt;
+    payload[61] = state->rt;
+}
+
+static void cyclone_hid_service(const gamepad_state_t *state)
+{
+#if CONFIG_APP_USB_PASSTHROUGH
+    if (s_descriptor_passthrough) return;
+#endif
+    if (!tud_mounted() || !tud_hid_n_ready(0)) return;
+
+    if (s_cyclone_response_pending) {
+        if (tud_hid_n_report(0, CYCLONE_REPORT_RESPONSE,
+                             s_cyclone_response, sizeof(s_cyclone_response))) {
+            s_cyclone_response_pending = false;
+        }
+        return;
+    }
+
+    if (esp_timer_get_time() > s_cyclone_stream_until_us) return;
+
+    uint8_t payload[CYCLONE_HID_PAYLOAD_LEN];
+    cyclone_build_state_report(state, payload);
+    (void)tud_hid_n_report(0, CYCLONE_REPORT_STATE, payload, sizeof(payload));
+}
+
+/* TinyUSB HID callbacks serve Cyclone interface 1 in gamepad mode and passthrough HID otherwise. */
+uint8_t const *tud_hid_descriptor_report_cb(uint8_t instance)
+{
+    (void)instance;
+#if CONFIG_APP_USB_PASSTHROUGH
+    if (s_descriptor_passthrough) return s_passthrough_hid_report_desc;
+#endif
+    return s_cyclone_hid_report_desc;
+}
+
+uint16_t tud_hid_get_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_t type,
+                               uint8_t *buffer, uint16_t reqlen)
+{
+    (void)instance;
+    (void)report_id;
+    (void)type;
+    (void)buffer;
+    (void)reqlen;
+    return 0;
+}
+
+void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_t type,
+                           uint8_t const *buffer, uint16_t bufsize)
+{
+    (void)instance;
+    (void)type;
+#if CONFIG_APP_USB_PASSTHROUGH
+    if (s_descriptor_passthrough) return; /* passthrough keyboard LED state is intentionally ignored */
+#endif
+    if (!buffer || !bufsize) return;
+
+    const uint8_t *payload = buffer;
+    size_t payload_len = bufsize;
+    if (report_id == 0 && buffer[0] == CYCLONE_REPORT_COMMAND) {
+        report_id = buffer[0];
+        payload++;
+        payload_len--;
+    }
+    if (report_id == CYCLONE_REPORT_COMMAND) {
+        cyclone_handle_command(payload, payload_len);
+    }
+}
+
 /*
  * TinyUSB calls this weak hook while initialising and adds whatever we return to its driver
  * list. This is the documented way to add a class the stack does not know, without forking
@@ -296,6 +534,7 @@ bool usb_pad_send(const gamepad_state_t *state)
 
     uint8_t r[XINPUT_IN_REPORT_LEN];
     xinput_encode_report(state, r);
+    cyclone_hid_service(state);
 
     if (s_last_report_valid && memcmp(r, s_last_report, sizeof(r)) == 0) {
         return true; /* nothing changed since the last successfully queued report */
@@ -332,7 +571,7 @@ bool usb_pad_send(const gamepad_state_t *state)
 #define PT_REPORT_ID_KBD    1
 #define PT_REPORT_ID_MOUSE  2
 
-static const uint8_t s_hid_report_desc[] = {
+static const uint8_t s_passthrough_hid_report_desc[] = {
     TUD_HID_REPORT_DESC_KEYBOARD(HID_REPORT_ID(PT_REPORT_ID_KBD)),
     TUD_HID_REPORT_DESC_MOUSE(HID_REPORT_ID(PT_REPORT_ID_MOUSE)),
 };
@@ -365,7 +604,7 @@ static const tusb_desc_device_t s_hid_device_desc = {
 
 static const uint8_t s_hid_config_desc[] = {
     TUD_CONFIG_DESCRIPTOR(1, 1, 0, PT_CONFIG_TOTAL_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
-    TUD_HID_DESCRIPTOR(0, 0, HID_ITF_PROTOCOL_NONE, sizeof(s_hid_report_desc), PT_EP_IN,
+    TUD_HID_DESCRIPTOR(0, 0, HID_ITF_PROTOCOL_NONE, sizeof(s_passthrough_hid_report_desc), PT_EP_IN,
                        CFG_TUD_HID_EP_BUFSIZE, 1),
 };
 
@@ -375,28 +614,6 @@ static const char *s_hid_strings[] = {
     "Bridge passthrough",
     "08FEC93",
 };
-
-/* TinyUSB asks for the report descriptor by instance; we declare exactly one. */
-uint8_t const *tud_hid_descriptor_report_cb(uint8_t instance)
-{
-    (void)instance;
-    return s_hid_report_desc;
-}
-
-/* No feature reports are implemented - answering zero length is the correct refusal. */
-uint16_t tud_hid_get_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_t type,
-                               uint8_t *buffer, uint16_t reqlen)
-{
-    (void)instance; (void)report_id; (void)type; (void)buffer; (void)reqlen;
-    return 0;
-}
-
-/* The host writes keyboard LED state here (Caps Lock and friends). We have no LEDs to set. */
-void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_t type,
-                           uint8_t const *buffer, uint16_t bufsize)
-{
-    (void)instance; (void)report_id; (void)type; (void)buffer; (void)bufsize;
-}
 
 /* -------------------------------------------------------- mode switching */
 
@@ -429,7 +646,9 @@ void usb_pad_request_mode(bool passthrough)
  */
 static esp_err_t install_identity(bool passthrough)
 {
-#if !CONFIG_APP_USB_PASSTHROUGH
+#if CONFIG_APP_USB_PASSTHROUGH
+    s_descriptor_passthrough = passthrough;
+#else
     (void)passthrough;
 #endif
     const tinyusb_config_t cfg = {
@@ -586,13 +805,13 @@ esp_err_t usb_pad_start(void)
         return err;
     }
 
-    ESP_LOGI(TAG, "USB XInput pad up: VID 0x045E PID 0x028E (Xbox 360 wired)");
+    ESP_LOGI(TAG, "USB Cyclone 2 profile up: VID 0x3537 PID 0x1053 rev 0x0352");
     ESP_LOGI(TAG, "  config descriptor %u B, report %u B on EP 0x%02x every %d ms (%d Hz)",
              (unsigned)sizeof(s_config_desc), XINPUT_IN_REPORT_LEN, XINPUT_EP_IN,
              CONFIG_APP_XINPUT_EP_INTERVAL_MS, 1000 / CONFIG_APP_XINPUT_EP_INTERVAL_MS);
-#if CONFIG_APP_XINPUT_EP_INTERVAL_MS != 4
-    ESP_LOGW(TAG, "  endpoint interval deviates from the real pad's 4 ms - deliberate, but it is "
-                  "the one field where this descriptor is no longer byte-for-byte");
+#if CONFIG_APP_XINPUT_EP_INTERVAL_MS != 1
+    ESP_LOGW(TAG, "  Cyclone 2 capture uses a 1 ms XInput IN interval; this build is configured for %d ms",
+             CONFIG_APP_XINPUT_EP_INTERVAL_MS);
 #endif
 #if CONFIG_APP_USB_PASSTHROUGH
     ESP_LOGI(TAG, "  passthrough identity available: VID 0x303A PID 0x4004 (HID kbd+mouse), "
