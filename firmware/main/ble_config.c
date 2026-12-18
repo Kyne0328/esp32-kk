@@ -50,6 +50,9 @@ static ble_uuid128_t s_telemetry_uuid = BLE_UUID128_INIT(
 static ble_uuid128_t s_motion_uuid = BLE_UUID128_INIT(
     0xbc, 0x8a, 0xbf, 0x45, 0xca, 0x05, 0x50, 0xba,
     0x40, 0x42, 0xb0, 0x00, 0x06, 0x14, 0x64, 0xf3);
+static ble_uuid128_t s_variation_uuid = BLE_UUID128_INIT(
+    0xbc, 0x8a, 0xbf, 0x45, 0xca, 0x05, 0x50, 0xba,
+    0x40, 0x42, 0xb0, 0x00, 0x07, 0x14, 0x64, 0xf3);
 
 enum {
     CTRL_SELECT_EDIT = 0x01,
@@ -63,6 +66,7 @@ enum {
 #define SETTINGS_LEN  20
 #define BINDINGS_LEN  15
 #define MOTION_LEN    11
+#define VARIATION_LEN  9
 #define TELEMETRY_LEN 16
 
 static uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
@@ -255,6 +259,58 @@ static int motion_access(uint16_t conn_handle, uint16_t attr_handle,
         int rc = copy_write(ctxt, data, sizeof(data));
         if (rc != 0) return rc;
         return decode_motion(data) == ESP_OK ? 0 : BLE_ATT_ERR_UNLIKELY;
+    }
+    return BLE_ATT_ERR_UNLIKELY;
+}
+
+static void encode_variation(uint8_t index, const bridge_profile_t *p,
+                             uint8_t out[VARIATION_LEN])
+{
+    out[0] = index;
+    put_u16(&out[1], p->wasd_opening_variation_x100);
+    put_u16(&out[3], p->wasd_settle_ms);
+    put_u16(&out[5], p->wasd_held_drift_x100);
+    put_u16(&out[7], p->wasd_variation_pace_ms);
+}
+
+static esp_err_t decode_variation(const uint8_t in[VARIATION_LEN])
+{
+    const uint8_t index = in[0];
+    bridge_profile_t p;
+    esp_err_t err = bridge_profile_get(index, &p);
+    if (err != ESP_OK) return err;
+
+    p.wasd_opening_variation_x100 = get_u16(&in[1]);
+    p.wasd_settle_ms = get_u16(&in[3]);
+    p.wasd_held_drift_x100 = get_u16(&in[5]);
+    p.wasd_variation_pace_ms = get_u16(&in[7]);
+
+    err = bridge_profile_set(index, &p);
+    if (err == ESP_OK) {
+        s_edit_profile = index;
+        s_dirty = true;
+    }
+    return err;
+}
+
+static int variation_access(uint16_t conn_handle, uint16_t attr_handle,
+                            struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    (void)conn_handle;
+    (void)attr_handle;
+    (void)arg;
+    if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
+        bridge_profile_t p;
+        if (bridge_profile_get(s_edit_profile, &p) != ESP_OK) return BLE_ATT_ERR_UNLIKELY;
+        uint8_t data[VARIATION_LEN];
+        encode_variation(s_edit_profile, &p, data);
+        return append_flat(ctxt->om, data, sizeof(data));
+    }
+    if (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR) {
+        uint8_t data[VARIATION_LEN];
+        int rc = copy_write(ctxt, data, sizeof(data));
+        if (rc != 0) return rc;
+        return decode_variation(data) == ESP_OK ? 0 : BLE_ATT_ERR_UNLIKELY;
     }
     return BLE_ATT_ERR_UNLIKELY;
 }
@@ -476,6 +532,11 @@ static const struct ble_gatt_svc_def s_config_svcs[] = {
             {
                 .uuid = &s_motion_uuid.u,
                 .access_cb = motion_access,
+                .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC,
+            },
+            {
+                .uuid = &s_variation_uuid.u,
+                .access_cb = variation_access,
                 .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC,
             },
             {

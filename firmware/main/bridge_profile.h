@@ -11,7 +11,7 @@ extern "C" {
 
 #define BRIDGE_PROFILE_COUNT 3
 #define BRIDGE_BINDING_COUNT 14
-#define BRIDGE_PROFILE_VERSION 4
+#define BRIDGE_PROFILE_VERSION 5
 
 typedef enum {
     BRIDGE_BIND_KEY = 1,
@@ -53,6 +53,12 @@ typedef struct {
     uint16_t wasd_rotation_dps;   /* spring-mode angular velocity cap */
     uint16_t wasd_spring_response_ms;
     uint16_t wasd_radial_speed_x100; /* units of full stick per second x100 */
+
+    /* Protocol v3 motion variation. Angles are stored in hundredths of a degree. */
+    uint16_t wasd_opening_variation_x100; /* 0..1600 = 0.00..16.00 degrees */
+    uint16_t wasd_settle_ms;              /* opening variation decay */
+    uint16_t wasd_held_drift_x100;        /* 0..250 = 0.00..2.50 degrees */
+    uint16_t wasd_variation_pace_ms;      /* interval between held-drift goals */
 } bridge_profile_t;
 
 esp_err_t bridge_profiles_init(void);

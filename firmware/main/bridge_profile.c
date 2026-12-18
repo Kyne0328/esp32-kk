@@ -21,7 +21,8 @@
 
 static const char *TAG = "profile";
 static const char *NVS_NS = "bridge_cfg";
-static const char *NVS_PROFILES = "profiles_v4";
+static const char *NVS_PROFILES = "profiles_v5";
+static const char *NVS_PROFILES_V4 = "profiles_v4";
 static const char *NVS_PROFILES_V3 = "profiles_v3";
 
 typedef struct {
@@ -52,8 +53,40 @@ typedef struct {
     bridge_profile_v3_t profiles[BRIDGE_PROFILE_COUNT];
 } profile_store_v3_t;
 
+/* Exact persisted v4 layout, before the motion-variation fields were appended. */
+typedef struct {
+    char name[12];
+    bool wasd_smoothing;
+    uint16_t wasd_attack_ms;
+    uint16_t wasd_release_ms;
+    uint8_t walk_percent;
+    uint16_t mouse_scale_div;
+    uint16_t mouse_smoothing_ms;
+    uint8_t mouse_curve_strength;
+    uint8_t ads_percent;
+    uint16_t ads_blend_ms;
+    uint8_t wheel_up_button;
+    uint8_t wheel_down_button;
+    uint16_t wheel_pulse_ms;
+    bridge_binding_t bindings[BRIDGE_BINDING_COUNT];
+    uint8_t wasd_model;
+    uint16_t wasd_turn_ms;
+    uint8_t wasd_ease_percent;
+    uint16_t wasd_rotation_dps;
+    uint16_t wasd_spring_response_ms;
+    uint16_t wasd_radial_speed_x100;
+} bridge_profile_v4_t;
+
+typedef struct {
+    uint32_t version;
+    bridge_profile_v4_t profiles[BRIDGE_PROFILE_COUNT];
+} profile_store_v4_t;
+
 _Static_assert(offsetof(bridge_profile_t, wasd_model) >= sizeof(bridge_profile_v3_t),
-               "legacy profile size must fit in new profile layout");
+               "v3 profile size must fit in current profile layout");
+_Static_assert(offsetof(bridge_profile_t, wasd_opening_variation_x100) >=
+                   sizeof(bridge_profile_v4_t),
+               "v4 profile size must fit before variation fields");
 
 static profile_store_t s_store;
 static uint8_t s_active;
@@ -86,6 +119,10 @@ static bridge_profile_t make_profile(const char *name, bool wasd_smoothing,
         .wasd_rotation_dps = 540,
         .wasd_spring_response_ms = 90,
         .wasd_radial_speed_x100 = 600,
+        .wasd_opening_variation_x100 = CONFIG_APP_WASD_OPENING_VARIATION_X100,
+        .wasd_settle_ms = CONFIG_APP_WASD_SETTLE_MS,
+        .wasd_held_drift_x100 = CONFIG_APP_WASD_HELD_DRIFT_X100,
+        .wasd_variation_pace_ms = CONFIG_APP_WASD_VARIATION_PACE_MS,
         .bindings = {
             BIND(BRIDGE_BIND_MOUSE_BUTTON, 0x01, CONFIG_APP_BIND_MOUSE1_BUTTON),
             BIND(BRIDGE_BIND_MOUSE_BUTTON, 0x02, CONFIG_APP_BIND_MOUSE2_BUTTON),
@@ -178,7 +215,11 @@ static bool profile_valid(const bridge_profile_t *p)
         p->wasd_ease_percent > 100 ||
         p->wasd_rotation_dps < 90 || p->wasd_rotation_dps > 1440 ||
         p->wasd_spring_response_ms < 15 || p->wasd_spring_response_ms > 240 ||
-        p->wasd_radial_speed_x100 < 100 || p->wasd_radial_speed_x100 > 1200) {
+        p->wasd_radial_speed_x100 < 100 || p->wasd_radial_speed_x100 > 1200 ||
+        p->wasd_opening_variation_x100 > 1600 ||
+        p->wasd_settle_ms < 200 || p->wasd_settle_ms > 2000 ||
+        p->wasd_held_drift_x100 > 250 ||
+        p->wasd_variation_pace_ms < 200 || p->wasd_variation_pace_ms > 1500) {
         return false;
     }
 
@@ -271,26 +312,47 @@ esp_err_t bridge_profiles_init(void)
         taskEXIT_CRITICAL(&s_mux);
         ESP_LOGI(TAG, "loaded runtime profiles from NVS");
     } else if (read_result == ESP_ERR_NVS_NOT_FOUND) {
-        profile_store_v3_t legacy;
-        size_t legacy_size = sizeof(legacy);
-        if (nvs_get_blob(h, NVS_PROFILES_V3, &legacy, &legacy_size) == ESP_OK &&
-            legacy_size == sizeof(legacy) && legacy.version == 3) {
+        profile_store_v4_t legacy_v4;
+        size_t v4_size = sizeof(legacy_v4);
+        if (nvs_get_blob(h, NVS_PROFILES_V4, &legacy_v4, &v4_size) == ESP_OK &&
+            v4_size == sizeof(legacy_v4) && legacy_v4.version == 4) {
             profile_store_t restored;
             taskENTER_CRITICAL(&s_mux);
-            restored = s_store; /* start from valid v4 defaults */
+            restored = s_store; /* start from valid v5 defaults */
             taskEXIT_CRITICAL(&s_mux);
             for (uint8_t i = 0; i < BRIDGE_PROFILE_COUNT; ++i) {
-                /* The old layout is the prefix of the new profile. Keep the
-                 * new v4 tuning defaults while restoring all v3 choices. */
-                memcpy(&restored.profiles[i], &legacy.profiles[i],
-                       sizeof(bridge_profile_v3_t));
+                memcpy(&restored.profiles[i], &legacy_v4.profiles[i],
+                       sizeof(bridge_profile_v4_t));
             }
             if (store_valid(&restored)) {
                 taskENTER_CRITICAL(&s_mux);
                 s_store = restored;
                 taskEXIT_CRITICAL(&s_mux);
                 migrated = true;
-                ESP_LOGI(TAG, "migrated saved v3 profiles to v4 defaults");
+                ESP_LOGI(TAG, "migrated saved v4 profiles to v5 variation defaults");
+            }
+        }
+
+        if (!migrated) {
+            profile_store_v3_t legacy_v3;
+            size_t v3_size = sizeof(legacy_v3);
+            if (nvs_get_blob(h, NVS_PROFILES_V3, &legacy_v3, &v3_size) == ESP_OK &&
+                v3_size == sizeof(legacy_v3) && legacy_v3.version == 3) {
+                profile_store_t restored;
+                taskENTER_CRITICAL(&s_mux);
+                restored = s_store; /* start from valid v5 defaults */
+                taskEXIT_CRITICAL(&s_mux);
+                for (uint8_t i = 0; i < BRIDGE_PROFILE_COUNT; ++i) {
+                    memcpy(&restored.profiles[i], &legacy_v3.profiles[i],
+                           sizeof(bridge_profile_v3_t));
+                }
+                if (store_valid(&restored)) {
+                    taskENTER_CRITICAL(&s_mux);
+                    s_store = restored;
+                    taskEXIT_CRITICAL(&s_mux);
+                    migrated = true;
+                    ESP_LOGI(TAG, "migrated saved v3 profiles to v5 defaults");
+                }
             }
         }
     }
@@ -313,7 +375,7 @@ esp_err_t bridge_profiles_init(void)
     nvs_close(h);
 
     if (migrated) {
-        /* Keep the legacy key for recovery; write an independent v4 blob. */
+        /* Keep legacy keys for recovery; write an independent v5 blob. */
         const esp_err_t save_err = bridge_profiles_save();
         if (save_err != ESP_OK) {
             ESP_LOGW(TAG, "v3 migration loaded but v4 save failed: %s",

@@ -429,6 +429,33 @@ menu "HID bridge (application configuration)"
             range 1 100
             default 45
 
+        config APP_WASD_OPENING_VARIATION_X100
+            int "FPS profile: opening direction variation [0.01 deg]"
+            range 0 1600
+            default 900
+            help
+                Maximum angular opening variation for each new WASD direction. The actual
+                per-move offset is randomized between 35%% and 100%% of this value, with
+                either sign, then settles toward the requested direction.
+
+        config APP_WASD_SETTLE_MS
+            int "FPS profile: opening variation settle time [ms]"
+            range 200 2000
+            default 900
+
+        config APP_WASD_HELD_DRIFT_X100
+            int "FPS profile: held direction drift [0.01 deg]"
+            range 0 250
+            default 80
+
+        config APP_WASD_VARIATION_PACE_MS
+            int "FPS profile: held drift variation pace [ms]"
+            range 200 1500
+            default 750
+            help
+                Interval between new held-drift goals. The output approaches each goal
+                smoothly instead of changing by random amounts on every report.
+
         config APP_MOUSE_SMOOTHING_MS
             int "FPS profile: mouse EMA time constant [ms]"
             range 0 500
