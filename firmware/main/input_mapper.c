@@ -52,6 +52,7 @@
 #include "input_curve.h"
 #include "input_spring.h"
 #include "input_variation.h"
+#include "input_right_stick.h"
 #include "esp_random.h"
 #include "sdkconfig.h"
 
@@ -288,6 +289,7 @@ static void mapper_task(void *arg)
     input_vector_transition_t left_stick;
     input_spring_stick_t spring_stick = {0};
     input_stick_variation_t stick_variation;
+    input_right_stick_t right_stick = {0};
     uint8_t steering_model = 0;
     int16_t previous_lx = 0, previous_ly = 0;
     input_transition_t ads, trigger_l, trigger_r;
@@ -295,6 +297,7 @@ static void mapper_task(void *arg)
     const int64_t initial_now = esp_timer_get_time();
     input_spring_stick_init(&spring_stick, 0, 0, initial_now, AXIS_MAX);
     input_stick_variation_init(&stick_variation, esp_random(), initial_now);
+    input_right_stick_init(&right_stick, 0, 0, initial_now, AXIS_MAX);
     input_transition_init(&ads, 100);
     input_transition_init(&trigger_l, 0);
     input_transition_init(&trigger_r, 0);
@@ -326,6 +329,7 @@ static void mapper_task(void *arg)
             input_vector_transition_init(&left_stick, 0, 0);
             input_spring_stick_init(&spring_stick, 0, 0, now, AXIS_MAX);
             input_stick_variation_init(&stick_variation, esp_random(), now);
+            input_right_stick_init(&right_stick, 0, 0, now, AXIS_MAX);
             steering_model = 0;
             previous_lx = previous_ly = 0;
 #if CONFIG_APP_BLE_CONFIG
@@ -358,14 +362,36 @@ static void mapper_task(void *arg)
                       &steering_model, &previous_lx, &previous_ly, &out.lx, &out.ly);
 
         bool saturated = false;
-        stick_from_mouse(&in, &profile, now, &out.rx, &out.ry, &saturated);
+        int16_t aim_target_x = 0, aim_target_y = 0;
+        stick_from_mouse(&in, &profile, now, &aim_target_x, &aim_target_y, &saturated);
         mouse_saturated += saturated ? 1u : 0u;
 
         const int16_t ads_target = (in.mouse_buttons & 0x02) ? profile.ads_percent : 100;
         input_transition_set_target(&ads, ads_target, now, profile.ads_blend_ms);
         int16_t ads_percent = input_transition_step(&ads, now);
-        out.rx = clamp_axis((int32_t)out.rx * ads_percent / 100);
-        out.ry = clamp_axis((int32_t)out.ry * ads_percent / 100);
+        aim_target_x = clamp_axis((int32_t)aim_target_x * ads_percent / 100);
+        aim_target_y = clamp_axis((int32_t)aim_target_y * ads_percent / 100);
+
+#if CONFIG_APP_MOUSE_STICK_DYNAMICS
+        if (profile.mouse_smoothing_ms > 0) {
+            input_right_stick_step(&right_stick, aim_target_x, aim_target_y,
+                                   now, AXIS_MAX,
+                                   CONFIG_APP_MOUSE_STICK_MAX_SPEED_X100,
+                                   CONFIG_APP_MOUSE_STICK_ACCEL_X100,
+                                   CONFIG_APP_MOUSE_STICK_RECENTER_SPEED_X100,
+                                   CONFIG_APP_MOUSE_STICK_RECENTER_ACCEL_X100,
+                                   &out.rx, &out.ry);
+        } else {
+            /* Raw profile remains immediate. Keep the dynamics state aligned so
+             * a live switch back to a smoothed profile starts continuously. */
+            out.rx = aim_target_x;
+            out.ry = aim_target_y;
+            input_right_stick_init(&right_stick, out.rx, out.ry, now, AXIS_MAX);
+        }
+#else
+        out.rx = aim_target_x;
+        out.ry = aim_target_y;
+#endif
 
         out.buttons = buttons_from_state(&in, &profile, profile_combo);
         out.dpad = profile_combo ? 0 : dpad_from_keys(&in);
@@ -377,7 +403,8 @@ static void mapper_task(void *arg)
                           " ema_x=%" PRId32 " ema_y=%" PRId32
                           " lx=%d ly=%d rx=%d ry=%d ads=%d sat=%d"
                           " var_angle=%.3f open=%.3f drift=%.3f"
-                          " radius=%.3f base_radius=%.3f radius_goal=%.3f turn_pull=%.3f",
+                          " radius=%.3f base_radius=%.3f radius_goal=%.3f turn_pull=%.3f"
+                          " aim_tx=%d aim_ty=%d aim_vx=%.3f aim_vy=%.3f",
                      profile.name, in.mouse_dx, in.mouse_dy,
                      s_ema_x / EMA_FRAC, s_ema_y / EMA_FRAC,
                      out.lx, out.ly, out.rx, out.ry, ads_percent, saturated,
@@ -387,7 +414,9 @@ static void mapper_task(void *arg)
                      stick_variation.radius_percent,
                      stick_variation.move_radius_percent,
                      stick_variation.radius_goal_offset_percent,
-                     stick_variation.turn_pull_in_percent);
+                     stick_variation.turn_pull_in_percent,
+                     aim_target_x, aim_target_y,
+                     right_stick.vx, right_stick.vy);
         }
 #endif
 
