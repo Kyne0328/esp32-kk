@@ -12,6 +12,7 @@ from compare_input_traces import read_trace
 from analyze_stick_physics import (
     analyze_hold,
     analyze_idle,
+    analyze_opening,
     analyze_turn,
     extract_samples,
 )
@@ -84,6 +85,29 @@ class StickPhysicsAnalyzerTests(unittest.TestCase):
             self.assertGreaterEqual(observed[0], 77.0)
             self.assertLessEqual(observed[1], 85.0)
             self.assertLess(report["recommendations"]["held_radius_drift_x100"], 100)
+
+    def test_opening_angle_and_settle_are_measured(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "opening.csv"
+            points = []
+            time_ns = 0
+            for _cycle in range(2):
+                for _ in range(3):
+                    points.append((time_ns, 0, 0))
+                    time_ns += 100_000_000
+                for angle in (8.0, 5.0, 2.0, 1.0, 0.5, 0.2, 0.0, 0.0, 0.0, 0.0):
+                    x, y = stick_xy(82.0, angle)
+                    points.append((time_ns, x, y))
+                    time_ns += 100_000_000
+                for _ in range(3):
+                    points.append((time_ns, 0, 0))
+                    time_ns += 100_000_000
+            write_trace(path, points)
+            report = analyze_opening(extract_samples(read_trace(path)))
+            self.assertEqual(report["cycle_count"], 2)
+            self.assertGreater(report["opening_peak_error_deg"]["p50"], 7.0)
+            self.assertLess(report["opening_peak_error_deg"]["p50"], 9.0)
+            self.assertIsNotNone(report["recommendations"]["wasd_settle_ms_p50"])
 
     def test_turn_pull_in_recommendation(self):
         with tempfile.TemporaryDirectory() as directory:
