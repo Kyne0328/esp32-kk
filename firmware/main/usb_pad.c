@@ -47,6 +47,10 @@ static const char *TAG = "usb_pad";
 #define CYCLONE_REPORT_COMMAND  0x0F
 #define CYCLONE_STREAM_TIMEOUT_US 2000000LL
 
+#if CFG_TUD_HID_EP_BUFSIZE < CYCLONE_HID_REPORT_SIZE
+#error "Cyclone 2 auxiliary HID requires a 64-byte TinyUSB HID endpoint buffer"
+#endif
+
 static const tusb_desc_device_t s_device_desc = {
     .bLength = sizeof(tusb_desc_device_t),
     .bDescriptorType = TUSB_DESC_DEVICE,
@@ -571,8 +575,7 @@ bool usb_pad_send(const gamepad_state_t *state)
  * device (0x4000 with the HID class bit set). Picking a value from that scheme rather than
  * inventing one avoids squatting on somebody else's product ID.
  */
-#define PT_EP_IN            0x81 /* same address as the pad's IN endpoint - only one identity
-                                    is ever on the bus, so they cannot collide */
+#define PT_EP_IN            0x81 /* separate identity; endpoint numbering is independent */
 #define PT_REPORT_ID_KBD    1
 #define PT_REPORT_ID_MOUSE  2
 
@@ -605,8 +608,8 @@ static const tusb_desc_device_t s_hid_device_desc = {
 };
 
 /*
- * Endpoint interval 1 ms, unlike the pad's 4 ms. Here nothing forces us to copy a real
- * device byte for byte, and the FreeRTOS tick is 1 kHz on this variant, so 1 ms is both
+ * Endpoint interval 1 ms, matching the Cyclone profile's fast IN cadence. Here nothing
+ * forces us to copy another device byte for byte, and the FreeRTOS tick is 1 kHz, so 1 ms is
  * expressible and useful: a mouse passed through to the desktop benefits from it directly,
  * whereas a stick position is a filtered value that does not.
  */
