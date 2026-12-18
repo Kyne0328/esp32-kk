@@ -505,6 +505,16 @@ menu "HID bridge (application configuration)"
                 Interval between new held-radius goals. The radius eases toward each
                 goal and remains clamped inside the selected normal or walk range.
 
+        config APP_WASD_TURN_PULL_IN_PERCENT
+            int "Measured turn-radius pull-in [%] (0 disables)"
+            range 0 25
+            default 0
+            help
+                Deterministic inward radius coupling during non-reversal direction
+                changes. Leave at zero until a real-controller turn capture shows
+                that radius consistently drops while heading changes. The analysis
+                tool reports a suggested value from measured XInput traces.
+
         config APP_MOUSE_SMOOTHING_MS
             int "FPS profile: mouse EMA time constant [ms]"
             range 0 500
