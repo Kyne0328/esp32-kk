@@ -131,13 +131,15 @@ void input_stick_variation_apply(input_stick_variation_t *state, bool enabled,
     float radius_max = 100.0f;
     radius_limits(config, walk, &radius_min, &radius_max);
 
-    if (target_changed || walk_changed || became_enabled) {
+    if (target_changed || became_enabled) {
         const float max_opening = (float)config->opening_variation_x100 / 100.0f;
         const float sign = random01(state) < 0.5f ? -1.0f : 1.0f;
         state->move_offset_deg = sign * max_opening * (0.35f + 0.65f * random01(state));
         state->move_at_us = now_us;
         state->next_drift_goal_us = 0;
+    }
 
+    if (target_changed || walk_changed || became_enabled) {
         const float sampled_radius =
             radius_min + (radius_max - radius_min) * random01(state);
         state->move_radius_percent = sampled_radius;
