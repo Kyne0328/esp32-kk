@@ -11,7 +11,7 @@ extern "C" {
 
 #define BRIDGE_PROFILE_COUNT 3
 #define BRIDGE_BINDING_COUNT 14
-#define BRIDGE_PROFILE_VERSION 6
+#define BRIDGE_PROFILE_VERSION 7
 
 typedef enum {
     BRIDGE_BIND_KEY = 1,
