@@ -452,7 +452,7 @@ esp_err_t bridge_profiles_init(void)
         /* Keep legacy keys for recovery; write an independent v6 blob. */
         const esp_err_t save_err = bridge_profiles_save();
         if (save_err != ESP_OK) {
-            ESP_LOGW(TAG, "legacy profile migration loaded but v5 save failed: %s",
+            ESP_LOGW(TAG, "legacy profile migration loaded but v6 save failed: %s",
                      esp_err_to_name(save_err));
         }
     }
