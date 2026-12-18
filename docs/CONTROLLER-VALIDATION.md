@@ -20,6 +20,21 @@ analog trigger press/release, sharp mouse movements, and USB/BLE reconnect.
 The sampled inputs are not perfectly repeatable, so record multiple runs.
 For movement tests, also record the exact input script or physical procedure.
 
+## Measure physical stick behavior before tuning
+
+For center noise, repeated run/walk holds, press/release timing, outer-edge sweeps, and
+turn-radius coupling, use [CONTROLLER-PHYSICS-CAPTURE.md](CONTROLLER-PHYSICS-CAPTURE.md).
+
+A guided Windows workflow is also available:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/capture_controller_physics.ps1 -Slot 0
+```
+
+It records raw XInput CSV files and generates JSON reports with
+`scripts/analyze_stick_physics.py`. Keep the real controller's calibration and response
+settings unchanged across the entire capture set.
+
 ## Interpreting data correctly
 
 - `poll_interval_ms_p95/p99` measures scheduling and XInput API polling, not

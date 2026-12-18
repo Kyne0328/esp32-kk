@@ -14,6 +14,8 @@ only; game input still travels over the existing USB/UART path.
 | Selected profile bindings | `f3641403-00b0-4240-ba50-05ca45bf8abc` |
 | Control | `f3641404-00b0-4240-ba50-05ca45bf8abc` |
 | Motion tuning (protocol v2) | `f3641406-00b0-4240-ba50-05ca45bf8abc` |
+| Angular variation (protocol v3) | `f3641407-00b0-4240-ba50-05ca45bf8abc` |
+| Radial variation (protocol v4) | `f3641408-00b0-4240-ba50-05ca45bf8abc` |
 | Telemetry | `f3641405-00b0-4240-ba50-05ca45bf8abc` |
 
 All multi-byte integers are little-endian. Writable payloads are 20 bytes or less, so the
@@ -139,17 +141,52 @@ unchanged. Protocol v2 exposes a separate 11-byte encrypted-write characteristic
 | 9–10 | Radial speed | u16 LE, full-stick units/second × 100 (100..1200) |
 
 The Windows app reads this characteristic only when available. Protocol v1
-firmware still supports the older settings and mapping controls, while v2-only
-motion controls are disabled. Saved v3 NVS profiles are migrated to version 4:
-existing bindings, sensitivities, and profile selections survive, and the old
-`profiles_v3` key is left intact for recovery.
+firmware still supports the older settings and mapping controls, while newer
+controls are disabled when their characteristic is absent.
 
-The embedded Input Lab has additional **preview-only** controls for synthetic
-opening angular variation, settling, held drift, and variation pace. Those
-controls never affect the USB/BLE gamepad report path. In the lab, **Apply
-compatible tuning** copies real settings only (not synthetic movement).
+## Angular variation extension (BLE protocol v3)
+
+Protocol v3 exposes a separate 9-byte encrypted-write characteristic:
+
+| Offset | Field | Encoding |
+|---|---|---|
+| 0 | Profile index | u8, 0..2 |
+| 1–2 | Opening angular variation | u16 LE, hundredths of a degree |
+| 3–4 | Opening settle time | u16 LE, milliseconds |
+| 5–6 | Held angular drift | u16 LE, hundredths of a degree |
+| 7–8 | Angular drift goal pace | u16 LE, milliseconds |
+
+These values affect the real left-stick report path when WASD smoothing is
+enabled. Raw WASD remains unmodified.
+
+## Radial variation extension (BLE protocol v4)
+
+Protocol v4 adds another 9-byte encrypted-write characteristic:
+
+| Offset | Field | Encoding |
+|---|---|---|
+| 0 | Profile index | u8, 0..2 |
+| 1 | Normal movement minimum radius | u8 percent |
+| 2 | Normal movement maximum radius | u8 percent |
+| 3 | Left-Alt walk minimum radius | u8 percent |
+| 4 | Left-Alt walk maximum radius | u8 percent |
+| 5–6 | Held radius drift | u16 LE, hundredths of a percentage point |
+| 7–8 | Held radius goal pace | u16 LE, milliseconds |
+
+Each new smoothed WASD direction samples a radius inside the active normal or
+walk range. While held, the output eases toward nearby radius goals and remains
+clamped inside that range. Releasing keeps the last radial scale while the
+steering model returns to exact zero, preventing an outward jump on key-up.
+
+The default smoothed ranges are 60–100% for normal movement and 20–45% for
+Left-Alt walking, with ±1.50 percentage points of held-radius drift and a
+650 ms radial goal pace. The legacy `walk_percent` field remains the fixed walk
+magnitude for Raw mode.
+
+Saved v5 profiles migrate to profile schema v6 by retaining all existing values
+and receiving the radial defaults. v4/v3 migrations remain supported, and older
+NVS keys are left intact for recovery.
 
 The BLE settings characteristic and all writable control/configuration
 characteristics require an encrypted BLE link; first-time Just Works pairing
 still does not authenticate the owner's identity.
-

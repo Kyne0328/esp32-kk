@@ -127,8 +127,8 @@
 
             <label class="control-row" for="walk-percent">
               <span>
-                <strong>Walk modifier</strong>
-                <small>Left Alt + WASD maximum stick magnitude</small>
+                <strong>Raw walk modifier</strong>
+                <small>Fixed Left Alt magnitude when WASD smoothing is off</small>
               </span>
               <output id="walk-percent-value" for="walk-percent">45%</output>
             </label>
@@ -175,6 +175,20 @@
               <input class="range variation-v3" id="held-drift" type="range" min="0" max="250" step="5" value="80" disabled />
               <label class="control-row" for="variation-pace"><span><strong>Variation pace</strong><small>Time between smooth held-drift goals</small></span><output id="variation-pace-value">750 ms</output></label>
               <input class="range variation-v3" id="variation-pace" type="range" min="200" max="1500" step="50" value="750" disabled />
+
+              <div class="panel-heading"><div><span class="panel-kicker">Radial variation · BLE protocol v4</span><h3>Movement strength</h3></div><span id="radial-support" class="field-hint">Connect a compatible bridge</span></div>
+              <label class="control-row" for="normal-min-radius"><span><strong>Normal minimum</strong><small>Lowest per-move running radius</small></span><output id="normal-min-radius-value">60%</output></label>
+              <input class="range radial-v4" id="normal-min-radius" type="range" min="1" max="100" step="1" value="60" disabled />
+              <label class="control-row" for="normal-max-radius"><span><strong>Normal maximum</strong><small>Highest per-move running radius</small></span><output id="normal-max-radius-value">100%</output></label>
+              <input class="range radial-v4" id="normal-max-radius" type="range" min="1" max="100" step="1" value="100" disabled />
+              <label class="control-row" for="walk-min-radius"><span><strong>Walk minimum</strong><small>Lowest Left Alt movement radius</small></span><output id="walk-min-radius-value">20%</output></label>
+              <input class="range radial-v4" id="walk-min-radius" type="range" min="1" max="100" step="1" value="20" disabled />
+              <label class="control-row" for="walk-max-radius"><span><strong>Walk maximum</strong><small>Highest Left Alt movement radius</small></span><output id="walk-max-radius-value">45%</output></label>
+              <input class="range radial-v4" id="walk-max-radius" type="range" min="1" max="100" step="1" value="45" disabled />
+              <label class="control-row" for="held-radius-drift"><span><strong>Held radius drift</strong><small>Smooth pressure variation around each sampled radius</small></span><output id="held-radius-drift-value">±1.50%</output></label>
+              <input class="range radial-v4" id="held-radius-drift" type="range" min="0" max="1000" step="10" value="150" disabled />
+              <label class="control-row" for="radial-variation-pace"><span><strong>Radius variation pace</strong><small>Time between smooth held-radius goals</small></span><output id="radial-variation-pace-value">650 ms</output></label>
+              <input class="range radial-v4" id="radial-variation-pace" type="range" min="200" max="1500" step="50" value="650" disabled />
             </div>
             <p class="field-hint">Motion settings update the active profile live through the encrypted BLE configuration channel. Raw WASD bypasses the variation layer.</p>
           </article>
@@ -331,15 +345,15 @@
         </div>
         <div class="lab-toolbar">
           <div class="lab-status">
-            <strong>Simulation / device settings are separate</strong>
-            <span>The laboratory's opening variation and drifting angles never affect the real USB or BLE controller.</span>
+            <strong>Preview input stays local</strong>
+            <span>Supported tuning can be copied to the connected bridge; keyboard, mouse and pointer actions inside the lab remain simulation-only.</span>
           </div>
           <button class="button button-secondary" id="lab-sync" type="button">Load device values</button>
           <button class="button button-primary" id="lab-import" type="button" disabled>Apply compatible tuning</button>
         </div>
         <iframe class="lab-frame" id="lab-frame" title="Interactive keyboard, mouse and analog-stick laboratory"
           src="./lab/index.html" loading="lazy"></iframe>
-        <p class="field-hint lab-foot">Compatible tuning: WASD attack, release and walk strength; mouse smoothing, response curve and ADS sensitivity. Other lab controls are visual-only until a corresponding firmware setting exists.</p>
+        <p class="field-hint lab-foot">Compatible tuning includes WASD response and steering, angular variation, and mouse shaping. Configure the new normal/walk radial ranges in the Movement view.</p>
       </section>
 
       <section id="view-diagnostics" class="view" aria-labelledby="diagnostics-title">

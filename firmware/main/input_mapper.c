@@ -197,7 +197,14 @@ static void set_wasd_axes(const hid_input_state_t *in, const bridge_profile_t *p
                           int16_t *out_x, int16_t *out_y)
 {
     const bool walk = (in->modifiers & MOD_LALT) != 0;
-    const uint8_t scale = walk ? profile->walk_percent : 100;
+    /*
+     * Smoothed profiles always steer toward a normalized direction. The
+     * variation layer applies the configured normal/walk radial range after the
+     * steering model, so a sampled 78% hold remains 78% regardless of angle.
+     * Raw mode keeps the legacy fixed walk percentage and no synthetic variation.
+     */
+    const uint8_t scale =
+        profile->wasd_smoothing ? 100 : (walk ? profile->walk_percent : 100);
     int16_t target_x = 0, target_y = 0;
     input_wasd_target(key_down(in, KEY_A), key_down(in, KEY_D), key_down(in, KEY_W),
                       key_down(in, KEY_S), AXIS_MAX, scale, &target_x, &target_y);
@@ -228,12 +235,21 @@ static void set_wasd_axes(const hid_input_state_t *in, const bridge_profile_t *p
         input_vector_transition_set_target(stick, target_x, target_y, now_us, duration_ms);
         input_vector_transition_step(stick, now_us, &x, &y);
     }
-    input_stick_variation_apply(variation, profile->wasd_smoothing,
-                                target_x, target_y,
-                                profile->wasd_opening_variation_x100,
-                                profile->wasd_settle_ms,
-                                profile->wasd_held_drift_x100,
-                                profile->wasd_variation_pace_ms,
+    const input_stick_variation_config_t variation_config = {
+        .opening_variation_x100 = profile->wasd_opening_variation_x100,
+        .settle_ms = profile->wasd_settle_ms,
+        .held_drift_x100 = profile->wasd_held_drift_x100,
+        .variation_pace_ms = profile->wasd_variation_pace_ms,
+        .normal_min_percent = profile->wasd_normal_min_percent,
+        .normal_max_percent = profile->wasd_normal_max_percent,
+        .walk_min_percent = profile->wasd_walk_min_percent,
+        .walk_max_percent = profile->wasd_walk_max_percent,
+        .held_radius_drift_x100 = profile->wasd_held_radius_drift_x100,
+        .radius_variation_pace_ms = profile->wasd_radius_variation_pace_ms,
+        .turn_pull_in_percent = CONFIG_APP_WASD_TURN_PULL_IN_PERCENT,
+    };
+    input_stick_variation_apply(variation, profile->wasd_smoothing, walk,
+                                target_x, target_y, &variation_config,
                                 now_us, AXIS_MAX, &x, &y);
     *out_x = clamp_axis(x);
     *out_y = clamp_axis(y);
@@ -358,10 +374,19 @@ static void mapper_task(void *arg)
             last_cal_us = now;
             ESP_LOGI(TAG, "CAL profile=%s raw_dx=%" PRId32 " raw_dy=%" PRId32
                           " ema_x=%" PRId32 " ema_y=%" PRId32
-                          " lx=%d ly=%d rx=%d ry=%d ads=%d sat=%d",
+                          " lx=%d ly=%d rx=%d ry=%d ads=%d sat=%d"
+                          " var_angle=%.3f open=%.3f drift=%.3f"
+                          " radius=%.3f base_radius=%.3f radius_goal=%.3f turn_pull=%.3f",
                      profile.name, in.mouse_dx, in.mouse_dy,
                      s_ema_x / EMA_FRAC, s_ema_y / EMA_FRAC,
-                     out.lx, out.ly, out.rx, out.ry, ads_percent, saturated);
+                     out.lx, out.ly, out.rx, out.ry, ads_percent, saturated,
+                     stick_variation.angle_deg,
+                     stick_variation.move_offset_deg,
+                     stick_variation.drift_goal_deg,
+                     stick_variation.radius_percent,
+                     stick_variation.move_radius_percent,
+                     stick_variation.radius_goal_offset_percent,
+                     stick_variation.turn_pull_in_percent);
         }
 #endif
 

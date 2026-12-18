@@ -13,6 +13,19 @@ cc -std=c11 -Wall -Wextra -Werror -I"$root/firmware/main" \
 "$out"
 rm -f "$out"
 
+out="$root/.native-test-input-variation"
+cc -std=c11 -Wall -Wextra -Werror -I"$root/firmware/main" \
+  "$root/firmware/main/input_variation.c" "$root/tests/test_input_variation.c" -lm -o "$out"
+"$out"
+rm -f "$out"
+
+out="$root/.native-test-wasd-pipeline"
+cc -std=c11 -Wall -Wextra -Werror -I"$root/firmware/main" \
+  "$root/firmware/main/input_curve.c" "$root/firmware/main/input_variation.c" \
+  "$root/tests/test_wasd_pipeline.c" -lm -o "$out"
+"$out"
+rm -f "$out"
+
 out="$root/.native-test-link-motion"
 cc -std=c11 -Wall -Wextra -Werror -I"$root/firmware/main" \
   "$root/firmware/main/link_motion_backlog.c" "$root/tests/test_link_motion_backlog.c" -o "$out"
@@ -43,5 +56,7 @@ cc -std=c11 -Wall -Wextra -Werror -I"$root/firmware/main" \
 "$out"
 rm -f "$out"
 
-python3 -m py_compile "$root/scripts/capture_xinput.py" "$root/scripts/compare_input_traces.py"
-python3 -m unittest discover -s "$root/tests" -p 'test_trace_analyzer.py' -v
+python3 -m py_compile "$root/scripts/capture_xinput.py" "$root/scripts/compare_input_traces.py" \
+  "$root/scripts/analyze_stick_physics.py" "$root/scripts/calibrate_input.py"
+python3 -m unittest discover -s "$root/tests" -p 'test_*analyzer.py' -v
+python3 -m unittest discover -s "$root/tests" -p 'test_calibrate_input.py' -v

@@ -58,8 +58,8 @@
     $("live-state").textContent = message;
   }
 
-  // Input Lab runs in an isolated, same-origin iframe. Preview-only controls
-  // never feed artificial stick variation into the device report path.
+  // Input Lab runs in an isolated, same-origin iframe. Only explicitly mapped
+  // device-backed fields are copied from the preview into a connected bridge.
   function labSend(type, profile = null) {
     const frame = $("lab-frame");
     if (!frame?.contentWindow) return;
@@ -107,6 +107,14 @@
           wasd_settle_ms: "variation-settle",
           wasd_held_drift_x100: "held-drift",
           wasd_variation_pace_ms: "variation-pace"
+        } : {}),
+        ...(state.info?.protocol_version >= 4 ? {
+          wasd_normal_min_percent: "normal-min-radius",
+          wasd_normal_max_percent: "normal-max-radius",
+          wasd_walk_min_percent: "walk-min-radius",
+          wasd_walk_max_percent: "walk-max-radius",
+          wasd_held_radius_drift_x100: "held-radius-drift",
+          wasd_radius_variation_pace_ms: "radial-variation-pace"
         } : {})
       };
       for (const [field, id] of Object.entries(fields)) {
@@ -168,6 +176,13 @@
     $("variation-support").textContent = variationSupported
       ? "Device-backed · saved with profile"
       : "Requires firmware / BLE config v3";
+    const radialSupported = state.connected && state.info?.protocol_version >= 4;
+    document.querySelectorAll(".radial-v4").forEach(control => {
+      control.disabled = !radialSupported;
+    });
+    $("radial-support").textContent = radialSupported
+      ? "Device-backed · saved with profile"
+      : "Requires firmware / BLE config v4";
   }
 
   function updateInfoUi() {
@@ -292,6 +307,12 @@
     $("variation-settle").value = p.wasd_settle_ms ?? 900;
     $("held-drift").value = p.wasd_held_drift_x100 ?? 80;
     $("variation-pace").value = p.wasd_variation_pace_ms ?? 750;
+    $("normal-min-radius").value = p.wasd_normal_min_percent ?? 60;
+    $("normal-max-radius").value = p.wasd_normal_max_percent ?? 100;
+    $("walk-min-radius").value = p.wasd_walk_min_percent ?? 20;
+    $("walk-max-radius").value = p.wasd_walk_max_percent ?? 45;
+    $("held-radius-drift").value = p.wasd_held_radius_drift_x100 ?? 150;
+    $("radial-variation-pace").value = p.wasd_radius_variation_pace_ms ?? 650;
     $("mouse-scale").value = p.mouse_scale_div;
     $("mouse-smoothing").value = p.mouse_smoothing_ms;
     $("curve-strength").value = p.mouse_curve_strength;
@@ -331,6 +352,12 @@
     setOutput("variation-settle-value", `${$("variation-settle").value} ms`);
     setOutput("held-drift-value", `${(Number($("held-drift").value) / 100).toFixed(2)}°`);
     setOutput("variation-pace-value", `${$("variation-pace").value} ms`);
+    setOutput("normal-min-radius-value", `${$("normal-min-radius").value}%`);
+    setOutput("normal-max-radius-value", `${$("normal-max-radius").value}%`);
+    setOutput("walk-min-radius-value", `${$("walk-min-radius").value}%`);
+    setOutput("walk-max-radius-value", `${$("walk-max-radius").value}%`);
+    setOutput("held-radius-drift-value", `±${(Number($("held-radius-drift").value) / 100).toFixed(2)}%`);
+    setOutput("radial-variation-pace-value", `${$("radial-variation-pace").value} ms`);
     setOutput("mouse-scale-value", $("mouse-scale").value);
     setOutput("mouse-smoothing-value", `${$("mouse-smoothing").value} ms`);
     setOutput("ads-percent-value", `${$("ads-percent").value}%`);
@@ -359,6 +386,12 @@
       wasd_settle_ms: Number($("variation-settle").value),
       wasd_held_drift_x100: Number($("held-drift").value),
       wasd_variation_pace_ms: Number($("variation-pace").value),
+      wasd_normal_min_percent: Number($("normal-min-radius").value),
+      wasd_normal_max_percent: Number($("normal-max-radius").value),
+      wasd_walk_min_percent: Number($("walk-min-radius").value),
+      wasd_walk_max_percent: Number($("walk-max-radius").value),
+      wasd_held_radius_drift_x100: Number($("held-radius-drift").value),
+      wasd_radius_variation_pace_ms: Number($("radial-variation-pace").value),
       mouse_scale_div: Number($("mouse-scale").value),
       mouse_smoothing_ms: Number($("mouse-smoothing").value),
       mouse_curve_strength: Number($("curve-strength").value),
@@ -614,6 +647,28 @@
     });
   }
 
+  function bindRangePair(minId, maxId, minField, maxField) {
+    const sync = (changedMin) => {
+      if (!state.profile) return;
+      let minValue = Number($(minId).value);
+      let maxValue = Number($(maxId).value);
+      if (minValue > maxValue) {
+        if (changedMin) {
+          maxValue = minValue;
+          $(maxId).value = String(maxValue);
+        } else {
+          minValue = maxValue;
+          $(minId).value = String(minValue);
+        }
+      }
+      state.profile[minField] = minValue;
+      state.profile[maxField] = maxValue;
+      queueLiveWrite();
+    };
+    $(minId).addEventListener("input", () => sync(true));
+    $(maxId).addEventListener("input", () => sync(false));
+  }
+
   function wireUi() {
     buildMappings();
     wireLab();
@@ -653,8 +708,14 @@
       ["opening-variation", "wasd_opening_variation_x100"],
       ["variation-settle", "wasd_settle_ms"],
       ["held-drift", "wasd_held_drift_x100"],
-      ["variation-pace", "wasd_variation_pace_ms"]
+      ["variation-pace", "wasd_variation_pace_ms"],
+      ["held-radius-drift", "wasd_held_radius_drift_x100"],
+      ["radial-variation-pace", "wasd_radius_variation_pace_ms"]
     ]) bindRange(id, field);
+    bindRangePair("normal-min-radius", "normal-max-radius",
+                  "wasd_normal_min_percent", "wasd_normal_max_percent");
+    bindRangePair("walk-min-radius", "walk-max-radius",
+                  "wasd_walk_min_percent", "wasd_walk_max_percent");
     $("wasd-model").addEventListener("change", () => {
       if (!state.profile) return;
       state.profile.wasd_model = Number($("wasd-model").value);

@@ -60,9 +60,11 @@ changing the USB/BLE transport architecture:
 - **Verification:** host-side input-math/HID-parser tests and a six-variant GitHub Actions build
   matrix protect the C3/S3/C6/H2 BLE builds plus S3 USB input and pad roles.
 
-See [docs/INPUT-PROFILES.md](docs/INPUT-PROFILES.md) for tuning and calibration, and
+See [docs/INPUT-PROFILES.md](docs/INPUT-PROFILES.md) for tuning and calibration,
 [docs/CONTROLLER-VALIDATION.md](docs/CONTROLLER-VALIDATION.md) for comparative real-controller
-tests and USB/BLE recovery checks. The shared mapper uses full 16-bit internal stick
+tests and USB/BLE recovery checks, and
+[docs/CONTROLLER-PHYSICS-CAPTURE.md](docs/CONTROLLER-PHYSICS-CAPTURE.md) for the repeatable
+Cyclone 2 stick-physics capture workflow. The shared mapper uses full 16-bit internal stick
 coordinates; the legacy generic BLE pad still emits its original 8-bit report. The
 Windows configuration app verifies profile writes and attempts rollback on failure.
 Encrypted BLE writes are required; first-time pairing must still occur in trusted surroundings.

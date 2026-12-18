@@ -4,12 +4,11 @@ The mapper is shared by the BLE and USB transports. Input shaping is based on el
 so a profile is intended to feel approximately the same at 100 Hz and 1 kHz.
 
 With WASD smoothing enabled, the left stick follows a two-dimensional rotation when
-switching between nonzero directions. For example, holding W then adding D follows
-an arc at approximately constant magnitude rather than taking a chord through the
-stick's interior. Releasing the final key ramps the magnitude back to zero. Direct
-reversals travel through the center, without an arbitrary spin. Raw mode remains
-instantaneous, and a held diagonal still has a deterministic 45-degree target:
-keyboard input alone cannot measure sub-key variations in thumb position.
+switching between nonzero directions. Each new direction also samples a radial
+target from the active normal or walk range, and a small held-radius drift moves
+smoothly around that target. Releasing the final key ramps the magnitude back to
+exact zero. Direct reversals travel through the center, without an arbitrary spin.
+Raw mode remains instantaneous and keeps its fixed legacy walk percentage.
 
 ## Default profiles
 
@@ -32,14 +31,31 @@ magnitude ramps apply on press and release. Timing uses smoothstep:
 
     f(t) = 3t^2 - 2t^3
 
-The default FPS timings are:
+The default FPS timings and radial ranges are:
 
 - attack: 20 ms
 - release: 10 ms
-- Left Alt walk magnitude: 45%
+- normal movement radius: 60–100%
+- Left Alt walk radius: 20–45%
+- held radius drift: ±1.50 percentage points
+- held radius goal pace: 650 ms
 
 A direction change in the middle of a transition starts from the current value rather than
-restarting at zero.
+restarting at zero. Smoothed profiles sample a fresh radius for each new WASD direction.
+The radius then eases toward nearby held goals rather than changing independently every
+report. Diagonal vectors are scaled radially, so an 80% W+D target still has an overall
+magnitude of 80%, not 80% on each axis. Raw mode does not use radial variation; its
+`walk_percent` setting remains a fixed Left-Alt magnitude.
+
+Opening angular variation now starts at the sampled per-move offset and decays toward zero;
+the response filter keeps the actual stick path continuous. Releasing the final movement key
+preserves the current angular offset while it decays, instead of snapping the heading back to
+the exact cardinal/diagonal before the radius reaches center.
+
+`APP_WASD_TURN_PULL_IN_PERCENT` adds deterministic radius loss during non-reversal turns.
+Its factory default is **0** because the amount should come from a real-controller turn capture,
+not a guessed value. `scripts/analyze_stick_physics.py --scenario turn` reports a suggested
+setting when repeated measurements show a consistent inward radius change.
 
 ## Mouse/right stick
 
@@ -108,7 +124,10 @@ The shared button numbers retain the original bridge semantics:
 Enable CONFIG_APP_DEBUG_INPUT_TELEMETRY=y.
 
 The mapper then emits one CAL line every 100 ms containing raw mouse deltas, EMA values, final
-left/right stick positions, ADS percentage, saturation state, and active profile.
+left/right stick positions, ADS percentage, saturation state, active profile, current angular
+variation, sampled opening offset, held angular goal, current/base radius, held radial goal,
+and active turn pull-in. These extra fields make it possible to explain a left-stick trace
+without inferring internal state from the final X/Y values alone.
 
 Live monitor output can be summarized with:
 

@@ -425,9 +425,12 @@ menu "HID bridge (application configuration)"
             default 0
 
         config APP_WASD_WALK_PERCENT
-            int "FPS profile: Left-Alt walk stick magnitude [%]"
+            int "Raw profile: Left-Alt walk stick magnitude [%]"
             range 1 100
             default 45
+            help
+                Fixed walk magnitude used when WASD smoothing is disabled. Smoothed
+                profiles use the configurable walk radial range below.
 
         config APP_WASD_OPENING_VARIATION_X100
             int "FPS profile: opening direction variation [0.01 deg]"
@@ -455,6 +458,62 @@ menu "HID bridge (application configuration)"
             help
                 Interval between new held-drift goals. The output approaches each goal
                 smoothly instead of changing by random amounts on every report.
+
+        config APP_WASD_NORMAL_MIN_PERCENT
+            int "FPS profile: normal movement minimum radius [%]"
+            range 1 100
+            default 60
+            help
+                Lower bound for the per-move radial target when Left Alt is not held.
+
+        config APP_WASD_NORMAL_MAX_PERCENT
+            int "FPS profile: normal movement maximum radius [%]"
+            range 1 100
+            default 100
+            help
+                Upper bound for the per-move radial target when Left Alt is not held.
+                Must be at least the configured normal minimum.
+
+        config APP_WASD_WALK_MIN_PERCENT
+            int "FPS profile: walk movement minimum radius [%]"
+            range 1 100
+            default 20
+            help
+                Lower bound for the per-move radial target while Left Alt is held.
+
+        config APP_WASD_WALK_MAX_PERCENT
+            int "FPS profile: walk movement maximum radius [%]"
+            range 1 100
+            default 45
+            help
+                Upper bound for the per-move radial target while Left Alt is held.
+                Must be at least the configured walk minimum.
+
+        config APP_WASD_HELD_RADIUS_DRIFT_X100
+            int "FPS profile: held radius drift [0.01 percent]"
+            range 0 1000
+            default 150
+            help
+                Maximum smooth +/- drift around the sampled per-move radius, in
+                hundredths of a percentage point. 150 means +/-1.50%.
+
+        config APP_WASD_RADIUS_VARIATION_PACE_MS
+            int "FPS profile: held radius variation pace [ms]"
+            range 200 1500
+            default 650
+            help
+                Interval between new held-radius goals. The radius eases toward each
+                goal and remains clamped inside the selected normal or walk range.
+
+        config APP_WASD_TURN_PULL_IN_PERCENT
+            int "Measured turn-radius pull-in [%] (0 disables)"
+            range 0 25
+            default 0
+            help
+                Deterministic inward radius coupling during non-reversal direction
+                changes. Leave at zero until a real-controller turn capture shows
+                that radius consistently drops while heading changes. The analysis
+                tool reports a suggested value from measured XInput traces.
 
         config APP_MOUSE_SMOOTHING_MS
             int "FPS profile: mouse EMA time constant [ms]"

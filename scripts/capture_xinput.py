@@ -59,8 +59,12 @@ def get_reader():
     raise RuntimeError("No XInput DLL provides XInputGetState on this machine")
 
 
-def capture(slot: int, seconds: float, interval_ms: float, output: Path) -> None:
+def capture(slot: int, seconds: float, interval_ms: float, output: Path,
+            countdown: int = 0) -> None:
     reader, library_name = get_reader()
+    for remaining in range(max(0, countdown), 0, -1):
+        print(f"Capture starts in {remaining}...")
+        time.sleep(1)
     interval_ns = max(1, int(interval_ms * 1_000_000))
     duration_ns = max(1, int(seconds * 1_000_000_000))
     state = XInputState()
@@ -114,10 +118,14 @@ def main() -> None:
     parser.add_argument("--seconds", type=float, default=30)
     parser.add_argument("--interval-ms", type=float, default=1)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--countdown", type=int, default=0,
+                        help="whole seconds to wait before capture starts")
     args = parser.parse_args()
     if args.seconds <= 0 or args.interval_ms <= 0:
         parser.error("--seconds and --interval-ms must be positive")
-    capture(args.slot, args.seconds, args.interval_ms, args.output)
+    if args.countdown < 0:
+        parser.error("--countdown must be zero or positive")
+    capture(args.slot, args.seconds, args.interval_ms, args.output, args.countdown)
 
 
 if __name__ == "__main__":
