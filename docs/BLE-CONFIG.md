@@ -161,6 +161,10 @@ enabled. Raw WASD remains unmodified.
 
 ## Radial variation extension (BLE protocol v4)
 
+Protocol v4 uses the original range-sampling semantics documented below. Protocol v5 keeps the
+same 9-byte characteristic layout but changes how those fields are interpreted by the measured
+left-stick model.
+
 Protocol v4 adds another 9-byte encrypted-write characteristic:
 
 | Offset | Field | Encoding |
@@ -183,9 +187,22 @@ Left-Alt walking, with ±1.50 percentage points of held-radius drift and a
 650 ms radial goal pace. The legacy `walk_percent` field remains the fixed walk
 magnitude for Raw mode.
 
-Saved v5 profiles migrate to profile schema v6 by retaining all existing values
-and receiving the radial defaults. v4/v3 migrations remain supported, and older
-NVS keys are left intact for recovery.
+## Measured radial semantics (BLE protocol v5 / profile schema v7)
+
+Protocol v5 keeps the radial characteristic byte-for-byte compatible, but the runtime semantics
+are now measurement-driven:
+
+- normal movement targets the configured normal maximum radius (100% by default);
+- normal held radial drift is disabled by default because repeated run captures remained saturated;
+- `walk_percent` is the smoothed walk baseline as well as Raw-mode walk magnitude;
+- walk min/max fields are safety clamps around that baseline rather than a per-move sampling range;
+- held radial drift applies to walking only and defaults to ±2.00 percentage points;
+- measured defaults use 110 ms attack, 6.50° opening variation and 200 ms opening settling;
+- turn-radius pull-in remains 0%.
+
+Saved v6 profiles migrate to schema v7 without changing manually tuned values. Values that still
+match the previous compiled defaults are upgraded to the measured defaults. Older v5/v4/v3
+migrations remain supported, and older NVS keys are left intact for recovery.
 
 The BLE settings characteristic and all writable control/configuration
 characteristics require an encrypted BLE link; first-time Just Works pairing
