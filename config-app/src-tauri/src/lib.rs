@@ -961,7 +961,35 @@ async fn reset_profile(index: u8, state: State<'_, AppState>) -> Result<ProfileC
     } else {
         None
     };
-    decode_profile(&settings, &bindings, motion.as_deref())
+    let variation = if let Some(ch) = &connection.variation {
+        Some(
+            connection
+                .peripheral
+                .read(ch)
+                .await
+                .map_err(|err| format!("cannot read reset variation values: {err}"))?,
+        )
+    } else {
+        None
+    };
+    let radial = if let Some(ch) = &connection.radial {
+        Some(
+            connection
+                .peripheral
+                .read(ch)
+                .await
+                .map_err(|err| format!("cannot read reset radial variation values: {err}"))?,
+        )
+    } else {
+        None
+    };
+    decode_profile(
+        &settings,
+        &bindings,
+        motion.as_deref(),
+        variation.as_deref(),
+        radial.as_deref(),
+    )
 }
 
 #[tauri::command]
