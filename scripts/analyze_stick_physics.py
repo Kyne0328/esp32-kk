@@ -287,6 +287,20 @@ def analyze_press_release(samples: list[dict[str, float | int]],
     }
 
 
+def axis_step_summary(values: list[int]) -> dict:
+    unique = sorted(set(values))
+    steps = [
+        right - left
+        for left, right in zip(unique, unique[1:])
+        if right > left
+    ]
+    return {
+        "observed_unique_values": len(unique),
+        "minimum_nonzero_step_raw": min(steps) if steps else None,
+        "median_nonzero_step_raw": rounded(statistics.median(steps) if steps else None),
+    }
+
+
 def analyze_sweep(samples: list[dict[str, float | int]],
                   active_threshold: float = 30.0) -> dict:
     bins: dict[str, list[float]] = {name: [] for name in DIRECTIONS}
@@ -316,9 +330,15 @@ def analyze_sweep(samples: list[dict[str, float | int]],
         "sectors": sectors,
         "outer_radius_p95_percent": summarize_values(outer),
         "outer_shape_asymmetry_percent": rounded(max(outer) - min(outer)),
+        "axis_step_observation": {
+            "lx": axis_step_summary([int(sample["x"]) for sample in samples]),
+            "ly": axis_step_summary([int(sample["y"]) for sample in samples]),
+        },
         "interpretation": (
             "A slow outer-edge circle reveals direction-dependent saturation or gate shape. "
-            "Large asymmetry should be measured repeatedly before modeling it."
+            "The observed axis-step summary can reveal coarse API-visible quantization, but "
+            "it is not a direct measurement of sensor ADC resolution. Large asymmetry should "
+            "be measured repeatedly before modeling it."
         ),
     }
 
