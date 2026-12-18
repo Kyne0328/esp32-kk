@@ -246,6 +246,7 @@ static void set_wasd_axes(const hid_input_state_t *in, const bridge_profile_t *p
         .walk_max_percent = profile->wasd_walk_max_percent,
         .held_radius_drift_x100 = profile->wasd_held_radius_drift_x100,
         .radius_variation_pace_ms = profile->wasd_radius_variation_pace_ms,
+        .turn_pull_in_percent = CONFIG_APP_WASD_TURN_PULL_IN_PERCENT,
     };
     input_stick_variation_apply(variation, profile->wasd_smoothing, walk,
                                 target_x, target_y, &variation_config,
@@ -373,10 +374,19 @@ static void mapper_task(void *arg)
             last_cal_us = now;
             ESP_LOGI(TAG, "CAL profile=%s raw_dx=%" PRId32 " raw_dy=%" PRId32
                           " ema_x=%" PRId32 " ema_y=%" PRId32
-                          " lx=%d ly=%d rx=%d ry=%d ads=%d sat=%d",
+                          " lx=%d ly=%d rx=%d ry=%d ads=%d sat=%d"
+                          " var_angle=%.3f open=%.3f drift=%.3f"
+                          " radius=%.3f base_radius=%.3f radius_goal=%.3f turn_pull=%.3f",
                      profile.name, in.mouse_dx, in.mouse_dy,
                      s_ema_x / EMA_FRAC, s_ema_y / EMA_FRAC,
-                     out.lx, out.ly, out.rx, out.ry, ads_percent, saturated);
+                     out.lx, out.ly, out.rx, out.ry, ads_percent, saturated,
+                     stick_variation.angle_deg,
+                     stick_variation.move_offset_deg,
+                     stick_variation.drift_goal_deg,
+                     stick_variation.radius_percent,
+                     stick_variation.move_radius_percent,
+                     stick_variation.radius_goal_offset_percent,
+                     stick_variation.turn_pull_in_percent);
         }
 #endif
 
