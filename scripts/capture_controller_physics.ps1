@@ -58,6 +58,10 @@ Invoke-Capture -Name "press-release" -Seconds 30 -Scenario "press-release" -Inst
     "Start from center, push forward promptly to a comfortable run deflection.",
     "Hold about 1 second, release completely, pause about 1 second, repeat."
 )
+$pressReleaseCsv = Join-Path $OutputDir "press-release.csv"
+$openingJson = Join-Path $OutputDir "opening.json"
+py $analyze $pressReleaseCsv --scenario opening --output $openingJson
+Write-Host "Saved: $openingJson"
 
 Invoke-Capture -Name "outer-sweep" -Seconds 25 -Scenario "sweep" -Instructions @(
     "Hold the left stick against the outer edge.",
