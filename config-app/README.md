@@ -1,7 +1,6 @@
 # KBM XInput Control
 
-Windows desktop configurator for the `s3pad` firmware. The Xbox 360 controller remains connected
-over USB while this app uses Bluetooth LE only for settings and low-rate telemetry.
+Windows desktop configurator for the `s3pad` firmware. The wired Cyclone 2 XInput profile remains connected over USB while this app uses Bluetooth LE only for settings and low-rate telemetry.
 
 ## What it controls
 
@@ -33,7 +32,7 @@ Requirements on Windows:
 Build:
 
 ```powershell
-cd config-appsrc-tauri
+cd config-app\\src-tauri
 cargo build --release
 ```
 
@@ -48,7 +47,7 @@ For an NSIS bundle, install the Tauri CLI and run `tauri build` from `config-app
 ## First use
 
 1. Flash the new `s3pad` firmware with `CONFIG_APP_BLE_CONFIG=y`.
-2. Keep Board B connected to the PC by USB as usual. Windows still sees the Xbox 360 controller.
+2. Keep Board B connected to the PC by USB as usual. Windows still sees the Cyclone 2 XInput controller.
 3. Start **KBM XInput Control**.
 4. The app scans for the custom service and automatically connects when exactly one bridge is found.
 5. Move sliders or mappings. Changes apply live.
