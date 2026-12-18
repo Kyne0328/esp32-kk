@@ -105,9 +105,11 @@ py scripts/capture_xinput.py --slot 0 --seconds 25 --countdown 3 --output captur
 py scripts/analyze_stick_physics.py captures/cyclone2/outer-sweep.csv --scenario sweep --output captures/cyclone2/outer-sweep.json
 ```
 
-Look at the per-direction `p95` radius and `outer_shape_asymmetry_percent`. Repeat the sweep
-if one direction looks very different; one imperfect circle is not enough evidence to model
-directional asymmetry.
+Look at the per-direction `p95` radius and `outer_shape_asymmetry_percent`. The report also
+includes `axis_step_observation`, which summarizes API-visible X/Y value steps during the slow
+sweep. Treat that only as an observation of the XInput output path, not as the controller
+sensor's native ADC/TMR resolution. Repeat the sweep if one direction looks very different; one
+imperfect circle is not enough evidence to model directional asymmetry.
 
 ### 6. Direction changes / turn-radius coupling
 
