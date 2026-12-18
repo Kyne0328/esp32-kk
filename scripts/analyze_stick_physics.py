@@ -47,8 +47,9 @@ def radius_percent(x: int, y: int) -> float:
 def angle_deg(x: int, y: int) -> float | None:
     if x == 0 and y == 0:
         return None
-    # Controller convention used by the simulator: forward is 0 degrees.
-    return math.degrees(math.atan2(float(x), -float(y))) % 360.0
+    # XInput sThumbLY is positive toward the top/forward direction.
+    # Report forward as 0 degrees and right as 90 degrees.
+    return math.degrees(math.atan2(float(x), float(y))) % 360.0
 
 
 def shortest_angle_delta(right: float, left: float) -> float:
@@ -196,6 +197,10 @@ def analyze_hold(samples: list[dict[str, float | int]],
     ]
     lower = percentile(medians, 0.10) or min(medians)
     upper = percentile(medians, 0.90) or max(medians)
+    # XInput vector magnitude can be fractionally above 100% when both signed
+    # axes are nonzero near saturation. Clamp only the profile recommendation.
+    recommended_lower = max(1.0, min(100.0, lower))
+    recommended_upper = max(recommended_lower, min(100.0, upper))
     held_drift = statistics.median(radial_drifts)
     return {
         "scenario": "hold",
@@ -204,7 +209,7 @@ def analyze_hold(samples: list[dict[str, float | int]],
         "hold_radius_medians_percent": summarize_values(medians),
         "recommendations": {
             "observed_radius_range_p10_p90_percent": [
-                round(lower, 2), round(upper, 2)
+                round(recommended_lower, 2), round(recommended_upper, 2)
             ],
             "held_radius_drift_x100": int(round(held_drift * 100.0)),
             "held_angle_circular_std_deg": rounded(
