@@ -21,7 +21,8 @@
 
 static const char *TAG = "profile";
 static const char *NVS_NS = "bridge_cfg";
-static const char *NVS_PROFILES = "profiles_v7";
+static const char *NVS_PROFILES = "profiles_v8";
+static const char *NVS_PROFILES_V7 = "profiles_v7";
 static const char *NVS_PROFILES_V6 = "profiles_v6";
 static const char *NVS_PROFILES_V5 = "profiles_v5";
 static const char *NVS_PROFILES_V4 = "profiles_v4";
@@ -151,13 +152,14 @@ static bridge_profile_t make_profile(const char *name, bool wasd_smoothing,
         .wheel_up_button = CONFIG_APP_WHEEL_UP_BUTTON,
         .wheel_down_button = CONFIG_APP_WHEEL_DOWN_BUTTON,
         .wheel_pulse_ms = CONFIG_APP_WHEEL_PULSE_MS,
-        .wasd_model = 0,
-        /* Attack timing and turn timing are separate physical behaviors. */
+        .wasd_model = wasd_smoothing ? 1 : 0,
+        /* Timed-arc settings remain for backward compatibility and live A/B tests.
+         * Smoothed defaults use the stateful spring/rate-limited model. */
         .wasd_turn_ms = 90,
         .wasd_ease_percent = 100,
         .wasd_rotation_dps = 540,
         .wasd_spring_response_ms = 90,
-        .wasd_radial_speed_x100 = 600,
+        .wasd_radial_speed_x100 = 1200,
         .wasd_opening_variation_x100 = CONFIG_APP_WASD_OPENING_VARIATION_X100,
         .wasd_settle_ms = CONFIG_APP_WASD_SETTLE_MS,
         .wasd_held_drift_x100 = CONFIG_APP_WASD_HELD_DRIFT_X100,
@@ -239,6 +241,35 @@ static void load_defaults(void)
     s_store = defaults;
     s_active = 1;
     taskEXIT_CRITICAL(&s_mux);
+}
+
+static void migrate_v7_stateful_defaults(bridge_profile_t *p)
+{
+    if (!p || !p->wasd_smoothing) {
+        return;
+    }
+
+    /* Upgrade only the exact old compiled defaults. A user who changed any of
+     * the steering parameters keeps the explicit timed-arc choice. */
+    if (p->wasd_model == 0 &&
+        p->wasd_turn_ms == 90 &&
+        p->wasd_ease_percent == 100 &&
+        p->wasd_rotation_dps == 540 &&
+        p->wasd_spring_response_ms == 90 &&
+        p->wasd_radial_speed_x100 == 600) {
+        p->wasd_model = 1;
+        p->wasd_radial_speed_x100 = 1200;
+    }
+
+    /* Timer-driven held variation is no longer part of the default live model.
+     * Keep non-default values because they may be intentional experiments. */
+    if (p->wasd_held_drift_x100 == 80 && p->wasd_variation_pace_ms == 750) {
+        p->wasd_held_drift_x100 = 0;
+    }
+    if (p->wasd_held_radius_drift_x100 == 200 &&
+        p->wasd_radius_variation_pace_ms == 650) {
+        p->wasd_held_radius_drift_x100 = 0;
+    }
 }
 
 static void migrate_v6_measured_defaults(bridge_profile_t *p, uint8_t index)
@@ -400,6 +431,24 @@ esp_err_t bridge_profiles_init(void)
         taskEXIT_CRITICAL(&s_mux);
         ESP_LOGI(TAG, "loaded runtime profiles from NVS");
     } else if (read_result == ESP_ERR_NVS_NOT_FOUND) {
+        /* v8 keeps the v7 binary layout but changes only default behavior. */
+        profile_store_t legacy_v7;
+        size_t v7_size = sizeof(legacy_v7);
+        if (nvs_get_blob(h, NVS_PROFILES_V7, &legacy_v7, &v7_size) == ESP_OK &&
+            v7_size == sizeof(legacy_v7) && legacy_v7.version == 7) {
+            legacy_v7.version = BRIDGE_PROFILE_VERSION;
+            for (uint8_t i = 0; i < BRIDGE_PROFILE_COUNT; ++i) {
+                migrate_v7_stateful_defaults(&legacy_v7.profiles[i]);
+            }
+            if (store_valid(&legacy_v7)) {
+                taskENTER_CRITICAL(&s_mux);
+                s_store = legacy_v7;
+                taskEXIT_CRITICAL(&s_mux);
+                migrated = true;
+                ESP_LOGI(TAG, "migrated saved v7 profiles to v8 stateful defaults");
+            }
+        }
+
         /*
          * v7 keeps the v6 binary layout but changes radial semantics and adopts
          * measured defaults. Migrate known old default values while preserving
@@ -407,7 +456,8 @@ esp_err_t bridge_profiles_init(void)
          */
         profile_store_t legacy_v6;
         size_t v6_size = sizeof(legacy_v6);
-        if (nvs_get_blob(h, NVS_PROFILES_V6, &legacy_v6, &v6_size) == ESP_OK &&
+        if (!migrated &&
+            nvs_get_blob(h, NVS_PROFILES_V6, &legacy_v6, &v6_size) == ESP_OK &&
             v6_size == sizeof(legacy_v6) && legacy_v6.version == 6) {
             legacy_v6.version = BRIDGE_PROFILE_VERSION;
             for (uint8_t i = 0; i < BRIDGE_PROFILE_COUNT; ++i) {
@@ -418,7 +468,7 @@ esp_err_t bridge_profiles_init(void)
                 s_store = legacy_v6;
                 taskEXIT_CRITICAL(&s_mux);
                 migrated = true;
-                ESP_LOGI(TAG, "migrated saved v6 profiles to v7 measured defaults");
+                ESP_LOGI(TAG, "migrated saved v6 profiles to v8 measured defaults");
             }
         }
 
@@ -429,7 +479,7 @@ esp_err_t bridge_profiles_init(void)
             v5_size == sizeof(legacy_v5) && legacy_v5.version == 5) {
             profile_store_t restored;
             taskENTER_CRITICAL(&s_mux);
-            restored = s_store; /* start from valid v7 defaults */
+            restored = s_store; /* start from valid v8 defaults */
             taskEXIT_CRITICAL(&s_mux);
             for (uint8_t i = 0; i < BRIDGE_PROFILE_COUNT; ++i) {
                 memcpy(&restored.profiles[i], &legacy_v5.profiles[i],
@@ -440,7 +490,7 @@ esp_err_t bridge_profiles_init(void)
                 s_store = restored;
                 taskEXIT_CRITICAL(&s_mux);
                 migrated = true;
-                ESP_LOGI(TAG, "migrated saved v5 profiles to v7 measured defaults");
+                ESP_LOGI(TAG, "migrated saved v5 profiles to v8 measured defaults");
             }
         }
 
@@ -451,7 +501,7 @@ esp_err_t bridge_profiles_init(void)
             v4_size == sizeof(legacy_v4) && legacy_v4.version == 4) {
             profile_store_t restored;
             taskENTER_CRITICAL(&s_mux);
-            restored = s_store; /* start from valid v7 defaults */
+            restored = s_store; /* start from valid v8 defaults */
             taskEXIT_CRITICAL(&s_mux);
             for (uint8_t i = 0; i < BRIDGE_PROFILE_COUNT; ++i) {
                 memcpy(&restored.profiles[i], &legacy_v4.profiles[i],
@@ -462,7 +512,7 @@ esp_err_t bridge_profiles_init(void)
                 s_store = restored;
                 taskEXIT_CRITICAL(&s_mux);
                 migrated = true;
-                ESP_LOGI(TAG, "migrated saved v4 profiles to v7 defaults");
+                ESP_LOGI(TAG, "migrated saved v4 profiles to v8 defaults");
             }
         }
 
@@ -473,7 +523,7 @@ esp_err_t bridge_profiles_init(void)
                 v3_size == sizeof(legacy_v3) && legacy_v3.version == 3) {
                 profile_store_t restored;
                 taskENTER_CRITICAL(&s_mux);
-                restored = s_store; /* start from valid v7 defaults */
+                restored = s_store; /* start from valid v8 defaults */
                 taskEXIT_CRITICAL(&s_mux);
                 for (uint8_t i = 0; i < BRIDGE_PROFILE_COUNT; ++i) {
                     memcpy(&restored.profiles[i], &legacy_v3.profiles[i],
@@ -484,7 +534,7 @@ esp_err_t bridge_profiles_init(void)
                     s_store = restored;
                     taskEXIT_CRITICAL(&s_mux);
                     migrated = true;
-                    ESP_LOGI(TAG, "migrated saved v3 profiles to v7 defaults");
+                    ESP_LOGI(TAG, "migrated saved v3 profiles to v8 defaults");
                 }
             }
         }
@@ -508,10 +558,10 @@ esp_err_t bridge_profiles_init(void)
     nvs_close(h);
 
     if (migrated) {
-        /* Keep legacy keys for recovery; write an independent v7 blob. */
+        /* Keep legacy keys for recovery; write an independent v8 blob. */
         const esp_err_t save_err = bridge_profiles_save();
         if (save_err != ESP_OK) {
-            ESP_LOGW(TAG, "legacy profile migration loaded but v7 save failed: %s",
+            ESP_LOGW(TAG, "legacy profile migration loaded but v8 save failed: %s",
                      esp_err_to_name(save_err));
         }
     }
