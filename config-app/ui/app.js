@@ -299,7 +299,7 @@
     $("wasd-attack").value = p.wasd_attack_ms;
     $("wasd-release").value = p.wasd_release_ms;
     $("walk-percent").value = p.walk_percent;
-    $("wasd-model").value = p.wasd_model ?? 0;
+    $("wasd-model").value = p.wasd_model ?? 1;
     $("wasd-turn").value = p.wasd_turn_ms ?? 90;
     $("wasd-ease").value = p.wasd_ease_percent ?? 100;
     $("rotation-rate").value = p.wasd_rotation_dps ?? 540;
@@ -307,13 +307,13 @@
     $("radial-speed").value = p.wasd_radial_speed_x100 ?? 600;
     $("opening-variation").value = p.wasd_opening_variation_x100 ?? 650;
     $("variation-settle").value = p.wasd_settle_ms ?? 200;
-    $("held-drift").value = p.wasd_held_drift_x100 ?? 80;
+    $("held-drift").value = p.wasd_held_drift_x100 ?? 0;
     $("variation-pace").value = p.wasd_variation_pace_ms ?? 750;
     $("normal-min-radius").value = p.wasd_normal_min_percent ?? 100;
     $("normal-max-radius").value = p.wasd_normal_max_percent ?? 100;
     $("walk-min-radius").value = p.wasd_walk_min_percent ?? 20;
     $("walk-max-radius").value = p.wasd_walk_max_percent ?? 80;
-    $("held-radius-drift").value = p.wasd_held_radius_drift_x100 ?? 200;
+    $("held-radius-drift").value = p.wasd_held_radius_drift_x100 ?? 0;
     $("radial-variation-pace").value = p.wasd_radius_variation_pace_ms ?? 650;
     $("mouse-scale").value = p.mouse_scale_div;
     $("mouse-smoothing").value = p.mouse_smoothing_ms;
