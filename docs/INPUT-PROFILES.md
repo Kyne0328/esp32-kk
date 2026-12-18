@@ -47,6 +47,16 @@ report. Diagonal vectors are scaled radially, so an 80% W+D target still has an 
 magnitude of 80%, not 80% on each axis. Raw mode does not use radial variation; its
 `walk_percent` setting remains a fixed Left-Alt magnitude.
 
+Opening angular variation now starts at the sampled per-move offset and decays toward zero;
+the response filter keeps the actual stick path continuous. Releasing the final movement key
+preserves the current angular offset while it decays, instead of snapping the heading back to
+the exact cardinal/diagonal before the radius reaches center.
+
+`APP_WASD_TURN_PULL_IN_PERCENT` adds deterministic radius loss during non-reversal turns.
+Its factory default is **0** because the amount should come from a real-controller turn capture,
+not a guessed value. `scripts/analyze_stick_physics.py --scenario turn` reports a suggested
+setting when repeated measurements show a consistent inward radius change.
+
 ## Mouse/right stick
 
 The processing order is:
@@ -114,7 +124,10 @@ The shared button numbers retain the original bridge semantics:
 Enable CONFIG_APP_DEBUG_INPUT_TELEMETRY=y.
 
 The mapper then emits one CAL line every 100 ms containing raw mouse deltas, EMA values, final
-left/right stick positions, ADS percentage, saturation state, and active profile.
+left/right stick positions, ADS percentage, saturation state, active profile, current angular
+variation, sampled opening offset, held angular goal, current/base radius, held radial goal,
+and active turn pull-in. These extra fields make it possible to explain a left-stick trace
+without inferring internal state from the final X/Y values alone.
 
 Live monitor output can be summarized with:
 
