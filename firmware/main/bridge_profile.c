@@ -462,6 +462,7 @@ esp_err_t bridge_profiles_init(void)
             legacy_v6.version = BRIDGE_PROFILE_VERSION;
             for (uint8_t i = 0; i < BRIDGE_PROFILE_COUNT; ++i) {
                 migrate_v6_measured_defaults(&legacy_v6.profiles[i], i);
+                migrate_v7_stateful_defaults(&legacy_v6.profiles[i]);
             }
             if (store_valid(&legacy_v6)) {
                 taskENTER_CRITICAL(&s_mux);
@@ -484,6 +485,7 @@ esp_err_t bridge_profiles_init(void)
             for (uint8_t i = 0; i < BRIDGE_PROFILE_COUNT; ++i) {
                 memcpy(&restored.profiles[i], &legacy_v5.profiles[i],
                        sizeof(bridge_profile_v5_t));
+                migrate_v7_stateful_defaults(&restored.profiles[i]);
             }
             if (store_valid(&restored)) {
                 taskENTER_CRITICAL(&s_mux);
@@ -506,6 +508,7 @@ esp_err_t bridge_profiles_init(void)
             for (uint8_t i = 0; i < BRIDGE_PROFILE_COUNT; ++i) {
                 memcpy(&restored.profiles[i], &legacy_v4.profiles[i],
                        sizeof(bridge_profile_v4_t));
+                migrate_v7_stateful_defaults(&restored.profiles[i]);
             }
             if (store_valid(&restored)) {
                 taskENTER_CRITICAL(&s_mux);
@@ -528,6 +531,7 @@ esp_err_t bridge_profiles_init(void)
                 for (uint8_t i = 0; i < BRIDGE_PROFILE_COUNT; ++i) {
                     memcpy(&restored.profiles[i], &legacy_v3.profiles[i],
                            sizeof(bridge_profile_v3_t));
+                    migrate_v7_stateful_defaults(&restored.profiles[i]);
                 }
                 if (store_valid(&restored)) {
                     taskENTER_CRITICAL(&s_mux);
